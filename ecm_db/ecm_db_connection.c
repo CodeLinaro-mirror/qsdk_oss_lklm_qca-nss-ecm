@@ -61,6 +61,7 @@
 #include "ecm_classifier_default.h"
 #include "ecm_db.h"
 #include "ecm_front_end_common.h"
+#include "ecm_interface.h"
 
 /*
  * Magic number
@@ -263,6 +264,53 @@ void ecm_db_connection_mark_set(struct ecm_db_connection_instance *ci, uint32_t 
 	spin_unlock_bh(&ecm_db_lock);
 
 }
+
+/*
+ * ecm_db_connection_from_match_ifindex_set()
+ *	Sets the sixth tuple match ifindex of the connection's FROM hierarchy.
+ *
+ * This is connection identity data, computed once when the connection is
+ * created from the initial FROM hierarchy. It must not be recalculated
+ * when the hierarchy is later regenerated.
+ */
+void ecm_db_connection_from_match_ifindex_set(struct ecm_db_connection_instance *ci, int32_t from_match_ifindex)
+{
+	DEBUG_CHECK_MAGIC(ci, ECM_DB_CONNECTION_INSTANCE_MAGIC, "%px: magic failed", ci);
+
+	spin_lock_bh(&ecm_db_lock);
+	ci->from_match_ifindex = from_match_ifindex;
+	spin_unlock_bh(&ecm_db_lock);
+}
+
+/*
+ * ecm_db_connection_sixth_tuple_support_check()
+ *	Returns true if every interface in every direction hierarchy (FROM, TO,
+ *	FROM_NAT, TO_NAT) of this connection supports the sixth tuple match.
+ *
+ * Returns false if any direction contains an unsupported (e.g. tunnel type)
+ * interface. A direction with an empty hierarchy is vacuously supported.
+ */
+bool ecm_db_connection_sixth_tuple_support_check(struct ecm_db_connection_instance *ci)
+{
+	ecm_db_obj_dir_t dir;
+	DEBUG_CHECK_MAGIC(ci, ECM_DB_CONNECTION_INSTANCE_MAGIC, "%px: magic failed", ci);
+
+	spin_lock_bh(&ecm_db_lock);
+	for (dir = ECM_DB_OBJ_DIR_FROM; dir < ECM_DB_OBJ_DIR_MAX; ++dir) {
+		int32_t i;
+		int32_t first = ci->interface_first[dir];
+		for (i = first; i < ECM_DB_IFACE_HEIRARCHY_MAX; ++i) {
+			if (!ecm_db_iface_sixth_tuple_support(ci->interfaces[dir][i])) {
+				spin_unlock_bh(&ecm_db_lock);
+				return false;
+			}
+		}
+	}
+	spin_unlock_bh(&ecm_db_lock);
+
+	return true;
+}
+
 /*
  * ecm_db_connection_flag_check
  *	Checkss the flag in connection instance.
@@ -2225,6 +2273,25 @@ connection_found:
 }
 
 /*
+ * ecm_db_connection_top_iface_match()
+ *	Return true if in matches the top interface's ifindex, or if in_master_ifindex
+ *	(the bridge master ifindex pre-computed before the DB lock) matches the top interface.
+ *	in_master_ifindex is -1 when in is not a bridge port or master lookup failed.
+ */
+static bool ecm_db_connection_top_iface_match(struct net_device *in, int in_master_ifindex, int from_match_ifindex)
+{
+	if (in->ifindex == from_match_ifindex) {
+		return true;
+	}
+
+	if (in_master_ifindex < 0) {
+		return false;
+	}
+
+	return in_master_ifindex == from_match_ifindex;
+}
+
+/*
  * ecm_db_connection_find_and_ref_hash_first_chain()
  *	Given a hash chain index locate the connection
  */
@@ -2235,6 +2302,39 @@ ecm_db_connection_source_find_and_ref_chain(ecm_db_connection_hash_t hash_index,
 		struct net_device *in, struct net_device *out)
 {
 	struct ecm_db_connection_instance *ci;
+	int in_master_ifindex = -1;
+	int out_master_ifindex = -1;
+
+	/*
+	 * Pre-compute bridge master ifindices before acquiring the DB lock so
+	 * ecm_db_connection_top_iface_match() never calls into the interface layer
+	 * under spin_lock_bh. Both directions check against DIR_FROM — in for the
+	 * forward direction, out for the reverse direction.
+	 * NOTE: There is a TOCTOU window between this pre-computation and the
+	 * connection table walk. If bridge membership changes concurrently, the
+	 * cached ifindex may be stale for that packet only; subsequent packets
+	 * will re-evaluate correctly.
+	 *
+	 * Only do this when the sixth tuple mode is enabled, otherwise this is
+	 * unnecessary interface get work for every packet.
+	 */
+	if (likely(ecm_sixth_tuple_mode != ECM_SIXTH_TUPLE_MODE_DISABLE)) {
+		if (ecm_front_end_is_bridge_port(in)) {
+			struct net_device *master = ecm_interface_get_and_hold_dev_master(in);
+			if (master) {
+				in_master_ifindex = master->ifindex;
+				dev_put(master);
+			}
+		}
+
+		if (ecm_front_end_is_bridge_port(out)) {
+			struct net_device *master = ecm_interface_get_and_hold_dev_master(out);
+			if (master) {
+				out_master_ifindex = master->ifindex;
+				dev_put(master);
+			}
+		}
+	}
 
 	/*
 	 * Iterate the chain looking for a connection with matching details
@@ -2265,12 +2365,16 @@ ecm_db_connection_source_find_and_ref_chain(ecm_db_connection_hash_t hash_index,
 			goto try_reverse;
 		}
 
-		if (likely(ecm_sixth_tuple_mode != ECM_SIXTH_TUPLE_MODE_DISABLE)) {
-			if (unlikely(!ci->interfaces[ECM_DB_OBJ_DIR_FROM][ECM_DB_IFACE_HEIRARCHY_MAX - 1])) {
-				goto try_reverse;
-			}
-
-			if (unlikely(in->ifindex != ci->interfaces[ECM_DB_OBJ_DIR_FROM][ECM_DB_IFACE_HEIRARCHY_MAX - 1]->interface_identifier)) {
+		/*
+		 * from_match_ifindex was fixed when the connection was created. This is
+		 * the forward direction, so in matches the original from-direction
+		 * ingress device directly.
+		 */
+		if (likely(ecm_sixth_tuple_mode != ECM_SIXTH_TUPLE_MODE_DISABLE) &&
+		    likely(ci->from_match_ifindex >= 0)) {
+			if (!ecm_db_connection_top_iface_match(
+				in, in_master_ifindex,
+				ci->from_match_ifindex)) {
 				goto try_reverse;
 			}
 		}
@@ -2293,15 +2397,20 @@ try_reverse:
 			goto try_next;
 		}
 
-		if (likely(ecm_sixth_tuple_mode != ECM_SIXTH_TUPLE_MODE_DISABLE)) {
-			if (unlikely(!ci->interfaces[ECM_DB_OBJ_DIR_TO][ECM_DB_IFACE_HEIRARCHY_MAX - 1])) {
-				goto try_next;
-			}
-
-			if (unlikely(out->ifindex != ci->interfaces[ECM_DB_OBJ_DIR_TO][ECM_DB_IFACE_HEIRARCHY_MAX - 1]->interface_identifier)) {
+		/*
+		 * from_match_ifindex was fixed when the connection was created. This is
+		 * the reply direction, so source/destination and in/out are swapped —
+		 * out is the one that corresponds to the original from-direction device.
+		 */
+		if (likely(ecm_sixth_tuple_mode != ECM_SIXTH_TUPLE_MODE_DISABLE) &&
+		    likely(ci->from_match_ifindex >= 0)) {
+			if (!ecm_db_connection_top_iface_match(
+				out, out_master_ifindex,
+				ci->from_match_ifindex)) {
 				goto try_next;
 			}
 		}
+
 		goto connection_found;
 
 try_next:
@@ -4579,6 +4688,7 @@ struct ecm_db_connection_instance *ecm_db_connection_alloc(void)
 	ci->interface_first[ECM_DB_OBJ_DIR_TO] = ECM_DB_IFACE_HEIRARCHY_MAX;
 	ci->interface_first[ECM_DB_OBJ_DIR_FROM_NAT] = ECM_DB_IFACE_HEIRARCHY_MAX;
 	ci->interface_first[ECM_DB_OBJ_DIR_TO_NAT] = ECM_DB_IFACE_HEIRARCHY_MAX;
+	ci->from_match_ifindex = -1;
 
 #ifdef ECM_MULTICAST_ENABLE
 	for (i = 0; i < ECM_DB_MULTICAST_IF_MAX; ++i) {

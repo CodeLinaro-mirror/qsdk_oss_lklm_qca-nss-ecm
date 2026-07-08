@@ -772,7 +772,45 @@ struct net_device *ecm_interface_get_and_hold_dev_master(struct net_device *dev)
 
 	return master;
 }
+
 EXPORT_SYMBOL(ecm_interface_get_and_hold_dev_master);
+
+/*
+ * ecm_interface_sixth_tuple_identifier_get()
+ *	Returns the sixth tuple match ifindex for the connection's FROM hierarchy.
+ *
+ * Returns -1 if any interface in any direction hierarchy (FROM, TO, FROM_NAT,
+ * TO_NAT) of this connection does not support the sixth tuple match (e.g. a
+ * tunnel type interface). Otherwise returns the ifindex of the FROM
+ * hierarchy's top (outermost) interface, resolved to its bridge master's
+ * ifindex if that interface is a bridge port.
+ */
+int32_t ecm_interface_sixth_tuple_identifier_get(struct ecm_db_connection_instance *ci)
+{
+	int32_t top_ifindex;
+	struct net_device *dev;
+
+	if (!ecm_db_connection_sixth_tuple_support_check(ci)) {
+		return -1;
+	}
+
+	dev = ecm_db_connection_top_iface_dev_get_and_ref(ci, ECM_DB_OBJ_DIR_FROM);
+	if (!dev) {
+		return -1;
+	}
+	top_ifindex = dev->ifindex;
+
+	if (ecm_front_end_is_bridge_port(dev)) {
+		struct net_device *bridge = ecm_interface_get_and_hold_dev_master(dev);
+		if (bridge) {
+			top_ifindex = bridge->ifindex;
+			dev_put(bridge);
+		}
+	}
+	dev_put(dev);
+
+	return top_ifindex;
+}
 
 #ifdef ECM_INTERFACE_SKIP_ACCEL_ENABLE
 /*

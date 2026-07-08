@@ -221,6 +221,7 @@ struct ecm_db_connection_instance {
 	 * Needs to be assessed if it gives any clear benefit and possibly remove these if not.
 	 */
 	struct ecm_db_iface_instance *interfaces[ECM_DB_OBJ_DIR_MAX][ECM_DB_IFACE_HEIRARCHY_MAX];
+	int32_t from_match_ifindex;	/*The top L3 device or bridge's ifindex of a bridge flow */
 								/* The outermost to innnermost interface this connection is using in the specified direction
 								 * which is defined in the first dimension of the array.
 								 * Relationships are recorded from [ECM_DB_IFACE_HEIRARCHY_MAX - 1] to [0]
@@ -446,6 +447,10 @@ void ecm_db_connection_interfaces_deref(struct ecm_db_iface_instance *interfaces
 
 void ecm_db_connection_interfaces_reset(struct ecm_db_connection_instance *ci,
 					struct ecm_db_iface_instance *interfaces[], int32_t new_first, ecm_db_obj_dir_t dir);
+
+void ecm_db_connection_from_match_ifindex_set(struct ecm_db_connection_instance *ci, int32_t from_match_ifindex);
+
+bool ecm_db_connection_sixth_tuple_support_check(struct ecm_db_connection_instance *ci);
 
 void ecm_db_connection_interfaces_clear(struct ecm_db_connection_instance *ci, ecm_db_obj_dir_t dir);
 
