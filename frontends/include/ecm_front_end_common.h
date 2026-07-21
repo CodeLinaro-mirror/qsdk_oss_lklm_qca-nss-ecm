@@ -44,6 +44,10 @@ extern unsigned int ecm_front_end_conn_limit;
 extern struct ecm_front_end_fse_callbacks *ecm_fe_fse_cb;
 #endif
 
+#ifdef ECM_FRONT_END_SKB_MARK_QOS_ENABLE
+extern int ecm_front_end_skb_mark_qos_enabled;
+#endif
+
 /*
  * Flag to enable/disable Wi-FI FSE block programming through PPE driver
  */
@@ -418,6 +422,19 @@ static inline bool ecm_front_end_ppppoe_br_accel_3tuple(void)
 	return ret;
 }
 
+/*
+ * ecm_front_end_skb_mark_qos_is_enabled()
+ * 	Returns true if skb->mark based QoS int_pri resolution is enabled.
+ */
+static inline bool ecm_front_end_skb_mark_qos_is_enabled(void)
+{
+#ifdef ECM_FRONT_END_SKB_MARK_QOS_ENABLE
+	return !!(ecm_front_end_skb_mark_qos_enabled);
+#else
+	return false;
+#endif
+}
+
 extern void ecm_front_end_bond_notifier_stop(int num);
 extern int ecm_front_end_bond_notifier_init(struct dentry *dentry);
 extern void ecm_front_end_bond_notifier_exit(void);
@@ -536,8 +553,8 @@ bool ecm_front_end_check_tcp_denied_ports(uint16_t src_port, uint16_t dest_port)
 bool ecm_front_end_common_intf_qdisc_check(int32_t interface_num, bool *is_ppeq);
 bool ecm_front_end_common_intf_ingress_qdisc_check(int32_t interface_num);
 uint8_t ecm_front_end_common_int_pri_get(int32_t egress_ifnum, uint32_t qos_tag, uint8_t default_int_pri);
-void ecm_front_end_common_update_int_pri(struct ecm_db_connection_instance *ci, struct sk_buff *skb,
-		ecm_tracker_sender_type_t sender, uint32_t flow_qos_tag, uint32_t return_qos_tag);
+bool ecm_front_end_common_resolve_int_pri(struct ecm_db_connection_instance *ci, ecm_db_obj_dir_t dir, struct sk_buff *skb,
+					uint32_t qos_tag, uint8_t *int_pri);
 #ifdef ECM_FRONT_END_PPE_QOS_ENABLE
 bool ecm_front_end_common_check_if_vap(int32_t interface_num);
 bool ecm_front_end_common_check_dl_vp_qdisc(int32_t interface_num);

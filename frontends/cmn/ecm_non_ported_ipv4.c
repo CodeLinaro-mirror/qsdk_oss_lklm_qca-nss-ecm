@@ -880,10 +880,8 @@ done:
 					ci, aci, aci->type_get(aci), aci_pr.flow_qos_tag, aci_pr.return_qos_tag, aci_pr.flow_int_pri, aci_pr.return_int_pri);
 			prevalent_pr.flow_qos_tag = aci_pr.flow_qos_tag;
 			prevalent_pr.return_qos_tag = aci_pr.return_qos_tag;
-			if (prevalent_pr.flow_int_pri == 0)
-				prevalent_pr.flow_int_pri = aci_pr.flow_int_pri;
-			if (prevalent_pr.return_int_pri == 0)
-				prevalent_pr.return_int_pri = aci_pr.return_int_pri;
+			prevalent_pr.flow_int_pri = aci_pr.flow_int_pri;
+			prevalent_pr.return_int_pri = aci_pr.return_int_pri;
 			prevalent_pr.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_QOS_TAG;
 		}
 
