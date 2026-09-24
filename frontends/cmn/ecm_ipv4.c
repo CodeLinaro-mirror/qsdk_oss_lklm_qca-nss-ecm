@@ -1147,6 +1147,14 @@ unsigned int ecm_ipv4_ip_process(struct net_device *out_dev, struct net_device *
 	}
 
 	/*
+	 * Reject loopback packets (SIP == DIP)
+	 */
+	if (unlikely(ECM_IP_ADDR_MATCH(ip_hdr.src_addr, ip_hdr.dest_addr))) {
+		DEBUG_TRACE("skb %px loopback packet (SIP == DIP), ignoring\n", skb);
+		return NF_ACCEPT;
+	}
+
+	/*
 	 * Extract information, if we have conntrack then use that info as far as we can.
 	 */
 	ct = nf_ct_get(skb, &ctinfo);
