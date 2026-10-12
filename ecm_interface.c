@@ -5328,7 +5328,7 @@ int32_t ecm_interface_multicast_heirarchy_construct_routed(struct ecm_front_end_
 					continue;
 				}
 
-				if (total_if > ECM_DB_MULTICAST_IF_MAX) {
+				if (total_if >= ECM_DB_MULTICAST_IF_MAX) {
 					ecm_interface_hierarchy_delete(interfaces, interface_first_base, total_if);
 					dev_put(mc_br_slave_dev);
 					goto fail2;
@@ -5470,7 +5470,7 @@ int32_t ecm_interface_multicast_heirarchy_construct_bridged(struct ecm_front_end
 			return 0;
 		}
 
-		if (valid_if > ECM_DB_MULTICAST_IF_MAX) {
+		if (valid_if >= ECM_DB_MULTICAST_IF_MAX) {
 			int i;
 
 			/*
