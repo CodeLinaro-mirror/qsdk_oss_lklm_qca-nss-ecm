@@ -215,9 +215,10 @@ bool ecm_tracker_udp_check_is_rtp(struct sk_buff *skb, struct udphdr *udp_hdr)
 		return false;
 	}
 
-	if (!payload_size) {
-		DEBUG_TRACE("Skb: %px, bad UDP payload size, udp_hdr len %d payload size %d\n",
-				skb, ntohs(udp_hdr->len), payload_size);
+	if (payload_size < ECM_TRACKER_UDP_RTP_HEADER_SIZE) {
+		DEBUG_TRACE("Skb: %px, RTP header too short, udp_hdr len %d payload size %d required %d\n",
+				skb, ntohs(udp_hdr->len), payload_size,
+				ECM_TRACKER_UDP_RTP_HEADER_SIZE);
 		return false;
 	}
 

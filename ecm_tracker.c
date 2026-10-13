@@ -465,6 +465,11 @@ version_check_done:
 			DEBUG_WARN("%px: v4 invalid total len: %u skb len: %u\n", skb, ip_hdr->total_length, skb->len);
 			return false;
 		}
+		if (ip_hdr->total_length < ip_hdr->ip_header_length) {
+			DEBUG_WARN("%px: v4 total len: %u smaller than header len: %u\n",
+					skb, ip_hdr->total_length, ip_hdr->ip_header_length);
+			return false;
+		}
 		remain = ip_hdr->total_length - ip_hdr->ip_header_length;
 
 		/*
