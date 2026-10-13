@@ -1232,6 +1232,13 @@ static void ecm_ppe_non_ported_ipv4_connection_accelerate(struct ecm_front_end_c
 
 	pd4rc->rule_flags |= PPE_DRV_V4_RULE_FLAG_RETURN_VALID | PPE_DRV_V4_RULE_FLAG_FLOW_VALID;
 
+	/*
+	 * Tell PPE that this is an outer tunnel flow so that FLS is skipped for it.
+	 */
+	if (ecm_ppe_common_is_tunnel_outer_flow(feci->ci)) {
+		pd4rc->rule_flags |= PPE_DRV_V4_RULE_FLAG_TUNNEL_OUTER_FLOW;
+	}
+
 	if (feci->fe_info.front_end_flags & ECM_FRONT_END_ENGINE_FLAG_PPE_DS) {
 		pd4rc->rule_flags |= PPE_DRV_V4_RULE_FLAG_DS_FLOW;
 	}

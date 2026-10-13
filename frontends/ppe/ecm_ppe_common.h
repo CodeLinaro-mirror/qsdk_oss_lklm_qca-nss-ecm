@@ -123,6 +123,16 @@ static inline int32_t ecm_ppe_common_get_interface_number_by_dev_type(struct net
 }
 
 /*
+ * ecm_ppe_common_is_tunnel_outer_flow()
+ *	Returns true if the connection is an outer tunnel flow.
+ *	PPE skips FLS for such flows, same as the SFE front end.
+ */
+static inline bool ecm_ppe_common_is_tunnel_outer_flow(struct ecm_db_connection_instance *ci)
+{
+	return !!(ci->flags & ECM_DB_CONNECTION_FLAGS_TUNNEL_OUTER);
+}
+
+/*
  * ecm_ppe_common_connection_regenerate()
  *	Re-generate a specific connection in PPE front end
  */
