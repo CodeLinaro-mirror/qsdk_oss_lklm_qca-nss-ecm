@@ -1837,6 +1837,9 @@ static void ecm_classifier_emesh_sawf_process(struct ecm_classifier_instance *ac
 	bool is_mc_flow = false;
 	bool emesh_spm_priority_update = false;
 	uint8_t sawf_wifi_arch = ECM_CLASSIFIER_EMESH_SAWF_WIFI_VERSION_UNKNOWN;
+	uint32_t flow_qos_tag, return_qos_tag;
+	uint8_t flow_int_pri, return_int_pri;
+	uint8_t int_pri;
 
 	cemi = (struct ecm_classifier_emesh_sawf_instance *)aci;
 	DEBUG_CHECK_MAGIC(cemi, ECM_CLASSIFIER_EMESH_INSTANCE_MAGIC, "%px: magic failed\n", cemi);
@@ -2250,10 +2253,10 @@ ecm_classifier_emesh_sawf_process_ae_type(aci, feci, flow_output_params.ae_type,
 	slow_pkts = ecm_front_end_get_slow_packet_count(feci);
 	ecm_front_end_connection_deref(feci);
 	protocol = ecm_db_connection_protocol_get(ci);
-	ecm_db_connection_deref(ci);
 
 	if (ECM_FRONT_END_ACCELERATION_NOT_POSSIBLE(accel_mode)) {
 		DEBUG_TRACE("ci=%px %u: accel_mode=%d AE=%d\n", ci, ci->serial, feci->accel_mode, feci->accel_engine);
+		ecm_db_connection_deref(ci);
 		spin_lock_bh(&ecm_classifier_emesh_sawf_lock);
 		cemi->process_response.relevance = ECM_CLASSIFIER_RELEVANCE_NO;
 		goto sawf_emesh_classifier_out;
@@ -2299,6 +2302,7 @@ ecm_classifier_emesh_sawf_process_ae_type(aci, feci, flow_output_params.ae_type,
 		 * Above the process response is already set to allow the acceleration.
 		 */
 		if (ecm_classifier_emesh_sawf_is_bidi_packet_seen(cemi)) {
+			ecm_db_connection_deref(ci);
 			spin_lock_bh(&ecm_classifier_emesh_sawf_lock);
 			goto sawf_emesh_classifier_out;
 		}
@@ -2310,6 +2314,7 @@ ecm_classifier_emesh_sawf_process_ae_type(aci, feci, flow_output_params.ae_type,
 		ecm_classifier_emesh_sawf_fill_pcp(cemi, sender, skb, cake_flow_handle);
 		if (!ecm_classifier_emesh_sawf_is_bidi_packet_seen(cemi)) {
 			DEBUG_TRACE("%px: Both side PCP value is not yet picked\n", cemi);
+			ecm_db_connection_deref(ci);
 			spin_lock_bh(&ecm_classifier_emesh_sawf_lock);
 			cemi->process_response.accel_mode = ECM_CLASSIFIER_ACCELERATION_MODE_NO;
 			goto sawf_emesh_classifier_out;
@@ -2331,6 +2336,7 @@ ecm_classifier_emesh_sawf_process_ae_type(aci, feci, flow_output_params.ae_type,
 			 * acceleration.
 			 */
 			if (ecm_classifier_emesh_sawf_is_bidi_packet_seen(cemi)) {
+				ecm_db_connection_deref(ci);
 				spin_lock_bh(&ecm_classifier_emesh_sawf_lock);
 				goto sawf_emesh_classifier_out;
 			}
@@ -2353,6 +2359,7 @@ ecm_classifier_emesh_sawf_process_ae_type(aci, feci, flow_output_params.ae_type,
 			if ((ecm_classifier_accel_delay_pkts == 1) || (slow_pkts < ecm_classifier_accel_delay_pkts)) {
 				DEBUG_TRACE("%px: accel_delay_pkts: %d slow_pkts: %llu accel is not allowed yet\n",
 						cemi, ecm_classifier_accel_delay_pkts, slow_pkts);
+				ecm_db_connection_deref(ci);
 				spin_lock_bh(&ecm_classifier_emesh_sawf_lock);
 				cemi->process_response.accel_mode = ECM_CLASSIFIER_ACCELERATION_MODE_NO;
 				goto sawf_emesh_classifier_out;
@@ -2421,12 +2428,15 @@ done:
 	 * or SAWF rule is valid. STC and UDP Prioritization (SP_RULE_TYPE_SAWF_IFLI)
 	 * do not set QoS related information
 	 * Note: Needs be revisit if Qos info is set by STC and UDP Prioritization.
+	 * Set QoS tag action if skb->mark based int_pri resolution feature is disabled.
+	 * TODO: Need to recheck logic of setting the QoS tag action.
 	 */
-	if (emesh_spm_priority_update
+	if ((emesh_spm_priority_update
 		|| (flow_output_params.rule_id != ECM_CLASSIFIER_EMESH_SAWF_INVALID_RULE_LOOKUP
 		&& flow_output_params.sawf_rule_type != SP_RULE_TYPE_SAWF_IFLI)
 		|| (return_output_params.rule_id != ECM_CLASSIFIER_EMESH_SAWF_INVALID_RULE_LOOKUP
-		&& return_output_params.sawf_rule_type != SP_RULE_TYPE_SAWF_IFLI)) {
+		&& return_output_params.sawf_rule_type != SP_RULE_TYPE_SAWF_IFLI))
+		&& !ecm_front_end_skb_mark_qos_is_enabled()) {
 		cemi->process_response.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_QOS_TAG;
 	}
 
@@ -2470,6 +2480,36 @@ done:
 		cemi->process_response.flow_int_pri = cemi->pcp[ECM_CONN_DIR_RETURN];
 		cemi->process_response.return_int_pri = cemi->pcp[ECM_CONN_DIR_FLOW];
 	}
+
+	/*
+	 * int_pri derived from qos_tag is given the highest
+	 * precedence
+	 * TODO: Update the code in case int-pri derived from PPE Qdisc
+	 * on interface should not overwrite the priority set by this classifier.
+	 */
+	flow_qos_tag = cemi->process_response.flow_qos_tag;
+	return_qos_tag = cemi->process_response.return_qos_tag;
+	flow_int_pri = cemi->process_response.flow_int_pri;
+	return_int_pri = cemi->process_response.return_int_pri;
+
+	spin_unlock_bh(&ecm_classifier_emesh_sawf_lock);
+
+	if (flow_qos_tag && ecm_front_end_common_resolve_int_pri(ci,
+		ECM_DB_OBJ_DIR_TO, NULL, flow_qos_tag, &int_pri)) {
+		flow_int_pri = int_pri;
+	}
+
+	if (return_qos_tag && ecm_front_end_common_resolve_int_pri(ci,
+		ECM_DB_OBJ_DIR_FROM, NULL, return_qos_tag, &int_pri)) {
+		return_int_pri = int_pri;
+	}
+
+	ecm_db_connection_deref(ci);
+
+	spin_lock_bh(&ecm_classifier_emesh_sawf_lock);
+	cemi->process_response.flow_int_pri = flow_int_pri;
+	cemi->process_response.return_int_pri = return_int_pri;
+
 sawf_emesh_classifier_out:
 
 	/*

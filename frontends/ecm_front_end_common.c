@@ -108,6 +108,10 @@ struct ecm_front_end_fse_callbacks *ecm_fe_fse_cb = NULL;
  */
 static struct ctl_table_header *ecm_front_end_ctl_tbl_hdr;
 
+#ifdef ECM_FRONT_END_SKB_MARK_QOS_ENABLE
+int ecm_front_end_skb_mark_qos_enabled;
+#endif
+
 /*
  * Flag to limit the number of DB connections at any point to the maximum number
  * that can be accelerated by NSS. This may need to be enabled for low memory
@@ -1474,6 +1478,35 @@ int ecm_front_end_esp_spi_passthrough_enable_handler(struct ctl_table *ctl, int 
 }
 #endif
 
+#ifdef ECM_FRONT_END_SKB_MARK_QOS_ENABLE
+/*
+ * ecm_front_end_skb_mark_qos_enable_handler()
+ * 	Proc handler to enable or disable qdisc-derived QoS int_pri lookup.
+ */
+static int ecm_front_end_skb_mark_qos_enable_handler(ECM_CTL_TABLE_CONST struct ctl_table *ctl,
+							int write, void *buffer,
+							size_t *lenp, loff_t *ppos)
+{
+	int ret;
+	int current_val;
+	int *value = (int *)ctl->data;
+
+	current_val = *value;
+	ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
+	if (ret || !write) {
+		return ret;
+	}
+
+	if ((*value != 0) && (*value != 1)) {
+		*value = current_val;
+		DEBUG_ERROR("Invalid input, Valid input should be 0/1\n");
+		return -EINVAL;
+	}
+
+	return ret;
+}
+#endif
+
 #ifdef ECM_FRONT_END_PPE_ENABLE
 /*
  * ecm_front_end_ppe_fse_enable_limit_handler()
@@ -1850,6 +1883,15 @@ static struct ctl_table ecm_front_end_sysctl_tbl[] = {
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
 		.proc_handler	= &ecm_front_end_esp_spi_passthrough_enable_handler,
+	},
+#endif
+#ifdef ECM_FRONT_END_SKB_MARK_QOS_ENABLE
+	{
+		.procname   = "skb_mark_qos_enabled",
+		.data       = &ecm_front_end_skb_mark_qos_enabled,
+		.maxlen     = sizeof(int),
+		.mode       = 0644,
+		.proc_handler = &ecm_front_end_skb_mark_qos_enable_handler,
 	},
 #endif
 	{
@@ -2581,6 +2623,56 @@ bool ecm_front_end_common_intf_qdisc_check(int32_t interface_num, bool *is_ppeq)
 }
 
 /*
+ * ecm_front_end_common_resolve_int_pri()
+ *      Resolves int_pri on the specified egress interface, provided that
+ *      interface has a PPE qdisc configured.
+ *
+ *      If qos_tag is non-zero, int_pri is resolved from the qos_tag
+ *      Otherwise, if skb is non-NULL, int_pri is resolved from the
+ *      skb->mark (QueueKey).
+ */
+bool ecm_front_end_common_resolve_int_pri(struct ecm_db_connection_instance *ci,
+						ecm_db_obj_dir_t dir, struct sk_buff *skb,
+						uint32_t qos_tag, uint8_t *int_pri)
+{
+#ifdef ECM_FRONT_END_PPE_QOS_ENABLE
+	struct net_device *dev;
+	bool is_ppeq = false;
+	int32_t ifnum;
+
+	dev = ecm_db_connection_first_iface_dev_get_and_ref(ci, dir);
+	if (!dev) {
+		return false;
+	}
+
+	ifnum = dev->ifindex;
+	if (!ecm_front_end_common_intf_qdisc_check(ifnum, &is_ppeq) || !is_ppeq) {
+		dev_put(dev);
+		return false;
+	}
+
+	if (qos_tag) {
+		*int_pri = ecm_front_end_common_int_pri_get(ifnum, qos_tag, *int_pri);
+		dev_put(dev);
+		return true;
+	}
+
+#ifdef ECM_FRONT_END_SKB_MARK_QOS_ENABLE
+	uint8_t resolved_int_pri;
+
+	if (ecm_front_end_skb_mark_qos_is_enabled() && skb
+			&& ppe_drv_qos_int_pri_get_by_skb_mark(dev, skb, &resolved_int_pri)) {
+		*int_pri = resolved_int_pri;
+		dev_put(dev);
+		return true;
+	}
+#endif
+	dev_put(dev);
+#endif
+	return false;
+}
+
+/*
  * ecm_front_end_common_int_pri_get()
  *	Derives int_pri for a qos_tag on the given egress interface, if that
  *	interface has a PPE qdisc configured.
@@ -2609,41 +2701,6 @@ uint8_t ecm_front_end_common_int_pri_get(int32_t egress_ifnum, uint32_t qos_tag,
 #else
 	return default_int_pri;
 #endif
-}
-
-/*
- * ecm_front_end_common_update_int_pri()
- *	Map int_pri with correct qos_tag for flow/return direction.
- */
-void ecm_front_end_common_update_int_pri(struct ecm_db_connection_instance *ci, struct sk_buff *skb,
-		ecm_tracker_sender_type_t sender, uint32_t flow_qos_tag, uint32_t return_qos_tag)
-{
-	struct ecm_db_iface_instance *ifaces[ECM_DB_IFACE_HEIRARCHY_MAX];
-	int32_t ifaces_first;
-	int32_t egress_ifnum;
-	uint32_t qos_tag;
-
-	if (sender == ECM_TRACKER_SENDER_TYPE_SRC) {
-		/*
-		 * Flow direction traffic egresses via the TO-side interface.
-		 */
-		ifaces_first = ecm_db_connection_interfaces_get_and_ref(ci, ifaces, ECM_DB_OBJ_DIR_TO);
-		qos_tag = flow_qos_tag;
-	} else {
-		/*
-		 * Return direction traffic egresses via the FROM-side interface.
-		 */
-		ifaces_first = ecm_db_connection_interfaces_get_and_ref(ci, ifaces, ECM_DB_OBJ_DIR_FROM);
-		qos_tag = return_qos_tag;
-	}
-
-	if (ifaces_first == ECM_DB_IFACE_HEIRARCHY_MAX) {
-		return;
-	}
-
-	egress_ifnum = ecm_db_iface_interface_identifier_get(ifaces[ifaces_first]);
-	skb->int_pri = ecm_front_end_common_int_pri_get(egress_ifnum, qos_tag, skb->int_pri);
-	ecm_db_connection_interfaces_deref(ifaces, ifaces_first);
 }
 
 #ifdef ECM_FRONT_END_FSE_ENABLE

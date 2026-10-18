@@ -312,6 +312,8 @@ ECM_CLASSIFIER_DSCP_ENABLE=y
 ecm-$(ECM_CLASSIFIER_DSCP_ENABLE) += ecm_classifier_dscp.o
 ccflags-$(ECM_CLASSIFIER_DSCP_ENABLE) += -DECM_CLASSIFIER_DSCP_ENABLE
 ccflags-$(ECM_CLASSIFIER_DSCP_IGS) += -DECM_CLASSIFIER_DSCP_IGS
+ccflags-$(ECM_CLASSIFIER_DNO_ENABLE) += -DECM_CLASSIFIER_DNO_ENABLE
+ccflags-$(ECM_FRONT_END_SKB_MARK_QOS_ENABLE) += -DECM_FRONT_END_SKB_MARK_QOS_ENABLE
 
 # #############################################################################
 # Define ECM_CLASSIFIER_HYFI_ENABLE=y in order to enable

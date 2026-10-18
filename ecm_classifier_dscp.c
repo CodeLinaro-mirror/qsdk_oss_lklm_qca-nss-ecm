@@ -71,6 +71,16 @@
  */
 #define ECM_CLASSIFIER_DSCP_PATH "net/ecm/ecm_classifier_dscp"
 
+#ifdef ECM_CLASSIFIER_DNO_ENABLE
+/*
+ * PRPL requires bit 5 of skb->mark to be the default: set to suppress offload
+ */
+#define ECM_CLASSIFIER_DSCP_DNO_BIT_DEFAULT 5
+static int ecm_classifier_dscp_dno_bit = ECM_CLASSIFIER_DSCP_DNO_BIT_DEFAULT;
+static u32 ecm_classifier_dscp_dno_mask = (1u << ECM_CLASSIFIER_DSCP_DNO_BIT_DEFAULT);
+static int ecm_classifier_dno_enabled;
+#endif
+
 /*
  * struct ecm_classifier_dscp_instance
  * 	State to allow tracking of dynamic qos for a connection
@@ -224,6 +234,87 @@ static void ecm_classifier_dscp_fill_info(struct ecm_classifier_dscp_instance *c
 }
 
 /*
+ * ecm_classifier_dscp_set_relevant()
+ *	Set the common response fields when this classifier becomes relevant.
+ *
+ * The caller must hold ecm_classifier_dscp_lock.
+ */
+static inline void ecm_classifier_dscp_set_relevant(struct ecm_classifier_dscp_instance *cdscpi,
+						ecm_classifier_acceleration_mode_t accel_mode,
+						uint32_t became_relevant)
+{
+	cdscpi->process_response.relevance = ECM_CLASSIFIER_RELEVANCE_YES;
+	cdscpi->process_response.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_ACCEL_MODE;
+	cdscpi->process_response.accel_mode = accel_mode;
+	cdscpi->process_response.became_relevant = became_relevant;
+}
+
+/*
+ * ecm_classifier_dscp_int_pri_get()
+ *	Resolve the int_pri for a single connection direction using the
+ *	following priority order:
+ *	1. qos_tag (flow_qos_tag / return_qos_tag) based resolution via PPE qdisc.
+ *	2. skb->mark based resolution via PPE qdisc, if ecm_front_end_skb_mark_qos_enabled.
+ *
+ *	If ecm_front_end_common_resolve_int_pri() returns false (e.g. no PPE qdisc
+ *	on the egress interface or nothing to resolve from), the caller supplied
+ *	default_int_pri is returned.
+ */
+static uint8_t ecm_classifier_dscp_int_pri_get(struct ecm_db_connection_instance *ci,
+					ecm_db_obj_dir_t egress_dir, struct sk_buff *skb, uint32_t qos_tag, uint8_t default_int_pri)
+{
+	uint8_t int_pri = default_int_pri;
+
+	if (ecm_front_end_common_resolve_int_pri(ci, egress_dir, skb, qos_tag, &int_pri)) {
+		return int_pri;
+	}
+
+	return default_int_pri;
+}
+
+/*
+ * ecm_classifier_dscp_int_pri_resolve()
+ *	Resolve int_pri for flow and return directions.
+ */
+static void ecm_classifier_dscp_int_pri_resolve(struct ecm_db_connection_instance *ci,
+					ecm_tracker_sender_type_t sender, struct sk_buff *skb,
+					uint8_t flow_stored_int_pri, uint8_t return_stored_int_pri,
+					uint32_t flow_qos_tag, uint32_t return_qos_tag,
+					uint8_t *flow_int_pri_resolved, uint8_t *return_int_pri_resolved)
+{
+	if (sender == ECM_TRACKER_SENDER_TYPE_SRC) {
+		/*
+		 * We pass the current skb->int_pri for this direction as a fallback for int_pri.
+		 */
+		*flow_int_pri_resolved = ecm_classifier_dscp_int_pri_get(ci, ECM_DB_OBJ_DIR_TO, skb, flow_qos_tag, skb->int_pri);
+		if (ci->unidir_accel_en) {
+			return;
+		}
+
+		/*
+		 * We pass the return_stored_int_pri from the process_response in case of unidir_accel_en = false
+		 * so that the return direction's int_pri doesn't fallback to the current skb->int_pri. If the return
+		 * direction is not seen, the return_stored_int_pri will be 0.
+		 */
+		*return_int_pri_resolved = ecm_classifier_dscp_int_pri_get(ci, ECM_DB_OBJ_DIR_FROM, skb, return_qos_tag, return_stored_int_pri);
+	} else {
+		/*
+		 * We pass the current skb->int_pri for this direction as a fallback for int_pri.
+		 */
+		*return_int_pri_resolved = ecm_classifier_dscp_int_pri_get(ci, ECM_DB_OBJ_DIR_FROM, skb, return_qos_tag, skb->int_pri);
+		if (ci->unidir_accel_en) {
+			return;
+		}
+
+		/*
+		 * We pass the flow_stored_int_pri from the process_response in case of unidir_accel_en = false
+		 * so that the flow direction's int_pri doesn't fallback to the current skb->int_pri.
+		 */
+		*flow_int_pri_resolved = ecm_classifier_dscp_int_pri_get(ci, ECM_DB_OBJ_DIR_TO, skb, flow_qos_tag, flow_stored_int_pri);
+	}
+}
+
+/*
  * ecm_classifier_dscp_update()
  *	Called from the frontend files to update the classifier instance.
  */
@@ -275,12 +366,14 @@ static void ecm_classifier_dscp_process(struct ecm_classifier_instance *aci, ecm
 	struct ecm_db_connection_instance *ci = NULL;
 	struct ecm_front_end_connection_instance *feci;
 	ecm_front_end_acceleration_mode_t accel_mode;
+	ecm_classifier_acceleration_mode_t classifier_accel_mode = ECM_CLASSIFIER_ACCELERATION_MODE_ACCEL;
 	int protocol;
-	uint32_t became_relevant = 0;
+	uint32_t became_relevant;
 	struct nf_conn *ct;
 	enum ip_conntrack_info ctinfo;
-	struct nf_ct_dscpremark_ext *dscpcte;
+	struct nf_ct_dscpremark_ext *dscpcte = NULL;
 	bool dscp_marked = false;
+	bool skb_mark_relevant = false;
 	uint64_t slow_pkts;
 
 	cdscpi = (struct ecm_classifier_dscp_instance *)aci;
@@ -291,6 +384,8 @@ static void ecm_classifier_dscp_process(struct ecm_classifier_instance *aci, ecm
 	 */
 	spin_lock_bh(&ecm_classifier_dscp_lock);
 	relevance = cdscpi->process_response.relevance;
+	uint8_t flow_int_pri_resolved = cdscpi->process_response.flow_int_pri;
+	uint8_t return_int_pri_resolved = cdscpi->process_response.return_int_pri;
 
 	/*
 	 * Are we relevant?
@@ -304,12 +399,13 @@ static void ecm_classifier_dscp_process(struct ecm_classifier_instance *aci, ecm
 	/*
 	 * Yes or maybe relevant.
 	 *
-	 * Need to decide our relevance to this connection.
-	 * We are only relevent to a connection iff:
+	 * We are relevant to a connection when:
 	 * 1. We are enabled.
 	 * 2. Connection can be accelerated.
-	 * 3. Connection has a ct, ct has a dscp remark extension and the rule is validated.
-	 * Any other condition and we are not and will stop analysing this connection.
+	 * 3. The connection has DSCP state, or an skb mark based feature is
+	 *    enabled and needs to inspect the connection.
+	 * Any other condition makes this classifier irrelevant, and it will
+	 * stop analysing the connection.
 	 */
 	if (!ecm_classifier_dscp_enabled) {
 		cdscpi->process_response.relevance = ECM_CLASSIFIER_RELEVANCE_NO;
@@ -327,7 +423,9 @@ static void ecm_classifier_dscp_process(struct ecm_classifier_instance *aci, ecm
 		DEBUG_TRACE("%px: No ci found for %u\n", cdscpi, cdscpi->ci_serial);
 		spin_lock_bh(&ecm_classifier_dscp_lock);
 		cdscpi->process_response.relevance = ECM_CLASSIFIER_RELEVANCE_NO;
-		goto dscp_classifier_out;
+		*process_response = cdscpi->process_response;
+		spin_unlock_bh(&ecm_classifier_dscp_lock);
+		return;
 	}
 
 	feci = ecm_db_connection_front_end_get_and_ref(ci);
@@ -335,58 +433,72 @@ static void ecm_classifier_dscp_process(struct ecm_classifier_instance *aci, ecm
 	slow_pkts = ecm_front_end_get_slow_packet_count(feci);
 	ecm_front_end_connection_deref(feci);
 	protocol = ecm_db_connection_protocol_get(ci);
-	ecm_db_connection_deref(ci);
 	if (ECM_FRONT_END_ACCELERATION_NOT_POSSIBLE(accel_mode)) {
 		spin_lock_bh(&ecm_classifier_dscp_lock);
 		cdscpi->process_response.relevance = ECM_CLASSIFIER_RELEVANCE_NO;
 		goto dscp_classifier_out;
 	}
 
+#ifdef ECM_CLASSIFIER_DNO_ENABLE
+	if (ecm_classifier_dno_enabled) {
+		bool dno_blacklisted = !!(skb->mark & READ_ONCE(ecm_classifier_dscp_dno_mask));
+		/*
+		 * We need to stay relevant to this connection even if there is no dscpte or ct found.
+		 */
+		skb_mark_relevant = true;
+
+		if (dno_blacklisted) {
+			classifier_accel_mode = ECM_CLASSIFIER_ACCELERATION_MODE_NO;
+		}
+	}
+#endif
+
+	if (ecm_front_end_skb_mark_qos_is_enabled()) {
+		/*
+		 * We need to stay relevant to this connection even if there is no dscpte or ct found.
+		 */
+		skb_mark_relevant = true;
+	}
+
 	/*
-	 * Is there a valid conntrack?
+	 * DSCP processing requires both conntrack and the DSCP remark extension.
+	 * skb mark based processing is independent of this state.
 	 */
 	ct = nf_ct_get(skb, &ctinfo);
 	if (!ct) {
 		DEBUG_WARN("%px: no conntrack found\n", cdscpi);
-		spin_lock_bh(&ecm_classifier_dscp_lock);
-		cdscpi->process_response.relevance = ECM_CLASSIFIER_RELEVANCE_NO;
-		goto dscp_classifier_out;
-	}
-
-	/*
-	 * Is there a DSCPREMARK extension?
-	 */
-	spin_lock_bh(&ct->lock);
-	dscpcte = nf_ct_dscpremark_ext_find(ct);
-	if (!dscpcte) {
+	} else {
+		spin_lock_bh(&ct->lock);
+		dscpcte = nf_ct_dscpremark_ext_find(ct);
+		if (dscpcte && (nf_conntrack_dscpremark_ext_get_dscp_rule_validity(ct)
+				== NF_CT_DSCPREMARK_EXT_RULE_VALID)) {
+			DEBUG_TRACE("%px: DSCP remark extension is valid\n", cdscpi);
+			dscp_marked = true;
+		}
 		spin_unlock_bh(&ct->lock);
-		DEBUG_WARN("%px: no DSCP conntrack extension found\n", cdscpi);
+
+		if (!dscpcte) {
+			DEBUG_WARN("%px: no DSCP conntrack extension found\n", cdscpi);
+		}
+	}
+
+	/*
+	 * Without DSCP state, remain relevant only when an skb mark based
+	 * feature needs to inspect this connection.
+	 */
+	if (!dscpcte && !skb_mark_relevant) {
 		spin_lock_bh(&ecm_classifier_dscp_lock);
 		cdscpi->process_response.relevance = ECM_CLASSIFIER_RELEVANCE_NO;
 		goto dscp_classifier_out;
 	}
 
-	/*
-	 * Was a DSCP rule enabled for the flow using the iptables 'DSCP'
-	 * target?
-	 */
-	if (nf_conntrack_dscpremark_ext_get_dscp_rule_validity(ct)
-				== NF_CT_DSCPREMARK_EXT_RULE_VALID) {
-		DEBUG_TRACE("%px: DSCP remark extension is valid\n", cdscpi);
-		dscp_marked = true;
-	}
-	spin_unlock_bh(&ct->lock);
-
-	/*
-	 * We are relevant to the connection
-	 */
 	became_relevant = ecm_db_time_get();
-
 	spin_lock_bh(&ecm_classifier_dscp_lock);
-	cdscpi->process_response.relevance = ECM_CLASSIFIER_RELEVANCE_YES;
-	cdscpi->process_response.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_ACCEL_MODE;
-	cdscpi->process_response.accel_mode = ECM_CLASSIFIER_ACCELERATION_MODE_ACCEL;
-	cdscpi->process_response.became_relevant = became_relevant;
+	ecm_classifier_dscp_set_relevant(cdscpi, classifier_accel_mode, became_relevant);
+
+	if (!dscpcte) {
+		goto resolve_qos;
+	}
 
 	if (protocol == IPPROTO_TCP) {
 		/*
@@ -448,7 +560,8 @@ static void ecm_classifier_dscp_process(struct ecm_classifier_instance *aci, ecm
 		if (!ecm_classifier_dscp_is_bidi_packet_seen(cdscpi)) {
 			DEBUG_TRACE("%px: TCP both side info is not yet picked\n", cdscpi);
 			cdscpi->process_response.accel_mode = ECM_CLASSIFIER_ACCELERATION_MODE_NO;
-			goto dscp_classifier_out;
+			cdscpi->process_response.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_MARK;
+			goto resolve_qos;
 		}
 	} else {
 		/*
@@ -490,7 +603,8 @@ static void ecm_classifier_dscp_process(struct ecm_classifier_instance *aci, ecm
 				DEBUG_TRACE("%px: accel_delay_pkts: %d slow_pkts: %llu accel is not allowed yet\n",
 						cdscpi, ecm_classifier_accel_delay_pkts, slow_pkts);
 				cdscpi->process_response.accel_mode = ECM_CLASSIFIER_ACCELERATION_MODE_NO;
-				goto dscp_classifier_out;
+				cdscpi->process_response.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_MARK;
+				goto resolve_qos;
 			}
 		}
 
@@ -597,6 +711,23 @@ done:
 		cdscpi->process_response.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_DSCP;
 	}
 
+resolve_qos:
+	uint32_t flow_qos_tag = cdscpi->process_response.flow_qos_tag;
+	uint32_t return_qos_tag = cdscpi->process_response.return_qos_tag;
+	uint8_t flow_stored_int_pri = cdscpi->process_response.flow_int_pri;
+	uint8_t return_stored_int_pri = cdscpi->process_response.return_int_pri;
+
+	spin_unlock_bh(&ecm_classifier_dscp_lock);
+	ecm_classifier_dscp_int_pri_resolve(ci, sender, skb,
+			flow_stored_int_pri, return_stored_int_pri,
+			flow_qos_tag, return_qos_tag,
+			&flow_int_pri_resolved, &return_int_pri_resolved);
+	spin_lock_bh(&ecm_classifier_dscp_lock);
+
+	cdscpi->process_response.flow_int_pri = flow_int_pri_resolved;
+	cdscpi->process_response.return_int_pri = return_int_pri_resolved;
+	cdscpi->process_response.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_QOS_TAG;
+
 dscp_classifier_out:
 
 	/*
@@ -604,6 +735,7 @@ dscp_classifier_out:
 	 */
 	*process_response = cdscpi->process_response;
 	spin_unlock_bh(&ecm_classifier_dscp_lock);
+	ecm_db_connection_deref(ci);
 }
 
 /*
@@ -892,43 +1024,27 @@ static int ecm_classifier_dscp_state_get(struct ecm_classifier_instance *ci, str
 #endif
 
 /*
- * ecm_classifier_dscp_enable_handler()
- * 	Proc handler to enable or disable DSCP classifier
+ * ecm_classifier_dscp_bool_handler()
+ *	Generic proc handler for boolean (0/1) sysctl parameters.
+ *	Uses ctl->data to access the variable, so it works for any
+ *	int variable registered in the sysctl table.
  */
-static int ecm_classifier_dscp_enable_handler(ECM_CTL_TABLE_CONST struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos)
+static int ecm_classifier_dscp_bool_handler(ECM_CTL_TABLE_CONST struct ctl_table *ctl,
+						int write, void *buffer,
+						size_t *lenp, loff_t *ppos)
 {
-	/*
-	 * Usage:
-	 *
-	 * To enable/disable DSCP classifier
-	 *
-	 * Enable DSCP classifier
-	 * echo 1 > /proc/sys/net/ecm/ecm_classifier_dscp/enabled
-	 *
-	 * Disable DSCP classifier
-	 * echo 0 > /proc/sys/net/ecm/ecm_classifier_dscp/enabled
-	 *
-	 * To read status:
-	 * cat /proc/sys/net/ecm/ecm_classifier_dscp/enabled
-	 */
-
 	int ret;
 	int current_val;
+	int *value = (int *)ctl->data;
 
-	/*
-	 * Write the value with user input
-	 */
-	current_val = ecm_classifier_dscp_enabled;
+	current_val = *value;
 	ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
-	if (ret || (!write)) {
-		/*
-		 * Return if failure or read operation
-		 */
+	if (ret || !write) {
 		return ret;
 	}
 
-	if ((ecm_classifier_dscp_enabled != 0) && (ecm_classifier_dscp_enabled != 1)) {
-		ecm_classifier_dscp_enabled = current_val;
+	if ((*value != 0) && (*value != 1)) {
+		*value = current_val;
 		DEBUG_ERROR("Invalid input, Valid input should be 0/1\n");
 		return -EINVAL;
 	}
@@ -936,14 +1052,70 @@ static int ecm_classifier_dscp_enable_handler(ECM_CTL_TABLE_CONST struct ctl_tab
 	return ret;
 }
 
+#ifdef ECM_CLASSIFIER_DNO_ENABLE
+/*
+ * ecm_classifier_dscp_dno_bit_handler()
+ *      Proc handler to configure the DNO bit position in skb->mark
+ */
+static int ecm_classifier_dscp_dno_bit_handler(ECM_CTL_TABLE_CONST struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos)
+{
+	struct ctl_table tmp_ctl;
+	int value;
+	int ret;
+
+	if (!write) {
+		return proc_dointvec(ctl, write, buffer, lenp, ppos);
+	}
+
+	if (ecm_classifier_dno_enabled) {
+		DEBUG_ERROR("Cannot change dno_bit while dno_enabled is set; disable dno_enabled first\n");
+		return -EBUSY;
+	}
+
+	value = READ_ONCE(ecm_classifier_dscp_dno_bit);
+	tmp_ctl = *ctl;
+	tmp_ctl.data = &value;
+
+	ret = proc_dointvec(&tmp_ctl, write, buffer, lenp, ppos);
+	if (ret) {
+		return ret;
+	}
+
+	if ((value < 0) || (value >= BITS_PER_TYPE(u32))) {
+		DEBUG_ERROR("Invalid input, Valid input should be 0-31\n");
+		return -EINVAL;
+	}
+
+	WRITE_ONCE(ecm_classifier_dscp_dno_bit, value);
+	WRITE_ONCE(ecm_classifier_dscp_dno_mask, (1u << value));
+	return 0;
+}
+#endif
+
 static struct ctl_table ecm_classifier_dscp_ctl_table[] = {
 	{
 		.procname	= "enabled",
 		.data		= &ecm_classifier_dscp_enabled,
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
-		.proc_handler	= &ecm_classifier_dscp_enable_handler,
+		.proc_handler	= &ecm_classifier_dscp_bool_handler,
 	},
+#ifdef ECM_CLASSIFIER_DNO_ENABLE
+	{
+		.procname	= "dno_enabled",
+		.data		= &ecm_classifier_dno_enabled,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= &ecm_classifier_dscp_bool_handler,
+	},
+	{
+		.procname	= "dno_bit",
+		.data		= &ecm_classifier_dscp_dno_bit,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= &ecm_classifier_dscp_dno_bit_handler,
+	},
+#endif
 };
 
 /*
@@ -1041,7 +1213,6 @@ int ecm_classifier_dscp_init(struct dentry *dentry)
 
 	ecm_debugfs_create_u32("enabled", S_IRUGO | S_IWUSR, ecm_classifier_dscp_dentry,
 				(u32 *)&ecm_classifier_dscp_enabled);
-
 	return 0;
 }
 EXPORT_SYMBOL(ecm_classifier_dscp_init);
