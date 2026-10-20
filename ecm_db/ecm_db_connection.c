@@ -2964,7 +2964,22 @@ struct net_device *ecm_db_connection_first_iface_dev_get_and_ref(struct ecm_db_c
 
 	spin_lock_bh(&ecm_db_lock);
 	n = ci->interface_first[dir];
+
+	/*
+	 * The interface heirarchy may be empty in this direction, e.g. the TO side of a
+	 * multicast connection (its egress interfaces live in the to_mcast lists).
+	 */
+	if (n >= ECM_DB_IFACE_HEIRARCHY_MAX) {
+		spin_unlock_bh(&ecm_db_lock);
+		return NULL;
+	}
+
 	ii = ci->interfaces[dir][n];
+	if (!ii) {
+		spin_unlock_bh(&ecm_db_lock);
+		return NULL;
+	}
+
 	_ecm_db_iface_ref(ii);
 	spin_unlock_bh(&ecm_db_lock);
 
@@ -2976,7 +2991,9 @@ struct net_device *ecm_db_connection_first_iface_dev_get_and_ref(struct ecm_db_c
 	 */
 	if (ii->type == ECM_DB_IFACE_TYPE_ETHERNET) {
 		dev = ii->type_info.ethernet.dev;
-		dev_hold(dev);
+		if (dev) {
+			dev_hold(dev);
+		}
 	} else {
 		dev = dev_get_by_index(&init_net, ecm_db_iface_interface_identifier_get(ii));
 	}
