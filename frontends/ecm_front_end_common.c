@@ -2627,9 +2627,14 @@ bool ecm_front_end_common_intf_qdisc_check(int32_t interface_num, bool *is_ppeq)
  *      Resolves int_pri on the specified egress interface, provided that
  *      interface has a PPE qdisc configured.
  *
- *      If qos_tag is non-zero, int_pri is resolved from the qos_tag
- *      Otherwise, if skb is non-NULL, int_pri is resolved from the
- *      skb->mark (QueueKey).
+ * Callers are expected to pass valid skb for skv mark based QoS classification.
+ * Can be NULL for qos tag based classification.
+ * Order of precedence in resolving int pri is as below
+ * 1. If qdisc not enabled. Default int_pri provided as input is unchanged(skb->int_pri)
+ * 2. If qdisc is enabled based on qos_tag the int_pri is derived. For zero/invalid qos_tag default
+ *    queue mapped int_pri is stored and returned if skb is NULL or mark based int_pri sysctl is disabled.
+ * 3. Non zero skb->priority value takes heigher precedence while deriving int_pri else skb->mark based int pri
+ *    is considered.
  */
 bool ecm_front_end_common_resolve_int_pri(struct ecm_db_connection_instance *ci,
 						ecm_db_obj_dir_t dir, struct sk_buff *skb,
@@ -2639,6 +2644,9 @@ bool ecm_front_end_common_resolve_int_pri(struct ecm_db_connection_instance *ci,
 	struct net_device *dev;
 	bool is_ppeq = false;
 	int32_t ifnum;
+#ifdef ECM_FRONT_END_SKB_MARK_QOS_ENABLE
+	uint8_t resolved_int_pri;
+#endif
 
 	dev = ecm_db_connection_first_iface_dev_get_and_ref(ci, dir);
 	if (!dev) {
@@ -2651,56 +2659,32 @@ bool ecm_front_end_common_resolve_int_pri(struct ecm_db_connection_instance *ci,
 		return false;
 	}
 
-	if (qos_tag) {
-		*int_pri = ecm_front_end_common_int_pri_get(ifnum, qos_tag, *int_pri);
-		dev_put(dev);
-		return true;
-	}
-
+	/*
+	 * Resolve int_pri based on qos_tag.
+	 * 1. Select int_pri based on qos_tag if qdisc is enabled
+	 * 2. would return default queue for cases where qos_tag is 0 or invalid
+	 * 3. Would return valid int_pri if qos_tag is valid
+	 */
+	*int_pri =  ppe_drv_qos_int_pri_get(dev, qos_tag);
 #ifdef ECM_FRONT_END_SKB_MARK_QOS_ENABLE
-	uint8_t resolved_int_pri;
-
-	if (ecm_front_end_skb_mark_qos_is_enabled() && skb
-			&& ppe_drv_qos_int_pri_get_by_skb_mark(dev, skb, &resolved_int_pri)) {
-		*int_pri = resolved_int_pri;
-		dev_put(dev);
-		return true;
+	if (!skb || !ecm_front_end_skb_mark_qos_is_enabled()) {
+		goto done;
 	}
+
+	/*
+	 * Resolve int_pri based on skb->mark only if skb->priority is zero.
+	 * skb->mark is used to derive the int pri based on tc filter classification
+	 * rule else would return default queue mapped to the qdisc
+	 */
+	if (ppe_drv_qos_int_pri_get_by_skb_mark(dev, skb, &resolved_int_pri)) {
+		*int_pri = resolved_int_pri;
+	}
+done:
 #endif
 	dev_put(dev);
+	return true;
 #endif
 	return false;
-}
-
-/*
- * ecm_front_end_common_int_pri_get()
- *	Derives int_pri for a qos_tag on the given egress interface, if that
- *	interface has a PPE qdisc configured.
- */
-uint8_t ecm_front_end_common_int_pri_get(int32_t egress_ifnum, uint32_t qos_tag, uint8_t default_int_pri)
-{
-#ifdef ECM_FRONT_END_PPE_QOS_ENABLE
-	bool is_ppeq = false;
-	struct net_device *dev;
-	uint8_t int_pri;
-
-	if (!ecm_front_end_common_intf_qdisc_check(egress_ifnum, &is_ppeq) || !is_ppeq) {
-		return default_int_pri;
-	}
-
-	dev = dev_get_by_index(&init_net, egress_ifnum);
-	if (!dev) {
-		DEBUG_INFO("device-ifindex[%d] is not present\n", egress_ifnum);
-		return default_int_pri;
-	}
-
-	int_pri = ppe_drv_qos_int_pri_get(dev, qos_tag);
-	dev_put(dev);
-
-	return int_pri;
-#else
-	return default_int_pri;
-#endif
 }
 
 #ifdef ECM_FRONT_END_FSE_ENABLE
