@@ -67,6 +67,8 @@ struct ecm_classifier_fse_info {
 	struct net_device *dest_dev;		/**< Destination dev. */
 	uint8_t flow_dscp;			/**< DSCP value for flow direction. */
 	uint8_t return_dscp;			/**< DSCP value for return direction. */
+	uint8_t flow_stream_id;			/**< Flow stream ID for Wi-Fi 8 PPE-DS. */
+	uint8_t return_stream_id;		/**< Return stream ID for Wi-Fi 8 PPE-DS. */
 };
 
 /**
@@ -92,6 +94,8 @@ enum ecm_classifier_emesh_sawf_wifi_version {
  * @out_wifi_arch_info : OUT - Wi-Fi generation reported by the wlan
  *   driver (7 = Wi-Fi 7, 8 = Wi-Fi 8); set by the wlan driver inside the
  *   update_service_id_get_msduq callback, read by ECM after the call returns
+ * @out_stream_id: OUT - stream ID set by wlan driver; read by ECM after the call returns
+ * @out_msduq: OUT - raw msduq value set by wlan driver when msduq_valid; read by ECM after the call returns
  */
 struct ecm_classifier_emesh_sawf_flow_info {
 	struct net_device *netdev;
@@ -105,6 +109,8 @@ struct ecm_classifier_emesh_sawf_flow_info {
 	bool is_mc_flow;
 	bool is_scs_mscs;
 	uint8_t out_wifi_arch_info;
+	uint8_t out_stream_id;
+	uint32_t out_msduq;
 };
 
 /**
