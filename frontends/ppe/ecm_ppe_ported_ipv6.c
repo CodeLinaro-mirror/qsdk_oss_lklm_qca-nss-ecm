@@ -2323,6 +2323,18 @@ process_next_iface_return:
 	 */
 	ecm_ppe_ipv6_accel_done_time_update(feci);
 
+#if defined(ECM_INTERFACE_TUNIPIP6_ENABLE) || defined(ECM_INTERFACE_GRE_TAP_ENABLE) || \
+	defined(ECM_INTERFACE_GRE_TUN_ENABLE) || defined(ECM_INTERFACE_L2TPV2_ENABLE) || \
+	defined(ECM_INTERFACE_L2TPV3_ENABLE) || defined(ECM_INTERFACE_MAP_T_ENABLE) || \
+	defined(ECM_INTERFACE_VXLAN_ENABLE)
+	/*
+	 * The rejection may be because a tunnel in this flow is not configured in PPE yet.
+	 * Check this before taking feci->lock as the helper takes the lock itself.
+	 */
+	bool tun_retry;
+	tun_retry = ecm_ppe_common_tun_flow_retry(feci);
+#endif
+
 	/*
 	 * Take feci->lock till completion of rule create in ECM.
 	 */
@@ -2332,18 +2344,34 @@ process_next_iface_return:
 	 * Creation command failed (specific reason ignored).
 	 */
 	DEBUG_ASSERT(feci->accel_mode == ECM_FRONT_END_ACCELERATION_MODE_ACCEL_PENDING, "%px: Unexpected mode: %d\n", feci->ci, feci->accel_mode);
-	feci->stats.ae_nack++;
 	feci->stats.ae_nack_total++;
-	if (feci->stats.ae_nack >= feci->stats.ae_nack_limit) {
+
+#if defined(ECM_INTERFACE_TUNIPIP6_ENABLE) || defined(ECM_INTERFACE_GRE_TAP_ENABLE) || \
+	defined(ECM_INTERFACE_GRE_TUN_ENABLE) || defined(ECM_INTERFACE_L2TPV2_ENABLE) || \
+	defined(ECM_INTERFACE_L2TPV3_ENABLE) || defined(ECM_INTERFACE_MAP_T_ENABLE) || \
+	defined(ECM_INTERFACE_VXLAN_ENABLE)
+	if (tun_retry) {
 		/*
-		 * Too many PPE rejections
-		 */
-		result_mode = ECM_FRONT_END_ACCELERATION_MODE_FAIL_ACCEL_ENGINE;
-	} else {
-		/*
-		 * Revert to decelerated
+		 * Tunnel is not configured in PPE yet. Do not count this as a NACK, else the
+		 * nack limit would send the flow to the next engine. Revert to decelerated, the next
+		 * packet retries the acceleration.
 		 */
 		result_mode = ECM_FRONT_END_ACCELERATION_MODE_DECEL;
+	} else
+#endif
+	{
+		feci->stats.ae_nack++;
+		if (feci->stats.ae_nack >= feci->stats.ae_nack_limit) {
+			/*
+			 * Too many PPE rejections
+			 */
+			result_mode = ECM_FRONT_END_ACCELERATION_MODE_FAIL_ACCEL_ENGINE;
+		} else {
+			/*
+			 * Revert to decelerated
+			 */
+			result_mode = ECM_FRONT_END_ACCELERATION_MODE_DECEL;
+		}
 	}
 
 	/*

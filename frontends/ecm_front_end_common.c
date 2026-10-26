@@ -116,6 +116,7 @@ static struct ctl_table_header *ecm_front_end_ctl_tbl_hdr;
 unsigned int ecm_front_end_conn_limit = 0;
 #ifdef ECM_FRONT_END_PPE_ENABLE
 unsigned int ecm_front_end_ppe_fse_enable = 1;
+int ecm_front_end_ppe_tun_cfg_retry_limit = 256;	/* Max retries while a tunnel is being configured in PPE */
 #endif
 
 /*
@@ -1508,6 +1509,45 @@ int ecm_front_end_ppe_fse_enable_handler(ECM_CTL_TABLE_CONST struct ctl_table *c
 	ppe_drv_fse_feature_enable();
 	return ret;
 }
+
+/*
+ * ecm_front_end_ppe_tun_cfg_retry_limit_handler()
+ *	Sysctl to set the max retries while a tunnel is being configured in PPE, common for IPv4 and IPv6.
+ */
+static int ecm_front_end_ppe_tun_cfg_retry_limit_handler(ECM_CTL_TABLE_CONST struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos)
+{
+	/*
+	 * Usage:
+	 *
+	 * To set the max retries (x >= 0)
+	 * echo x > /proc/sys/net/ecm/ppe_tun_cfg_retry_limit
+	 *
+	 * To read the value
+	 * cat /proc/sys/net/ecm/ppe_tun_cfg_retry_limit
+	 */
+	int ret;
+	int current_val;
+
+	/*
+	 * Write the variable with user input
+	 */
+	current_val = ecm_front_end_ppe_tun_cfg_retry_limit;
+	ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
+	if (ret || (!write)) {
+		/*
+		 * Return if failure or read operation
+		 */
+		return ret;
+	}
+
+	if (ecm_front_end_ppe_tun_cfg_retry_limit < 0) {
+		ecm_front_end_ppe_tun_cfg_retry_limit = current_val;
+		DEBUG_WARN("Invalid input, valid input is a positive integer\n");
+		return -EINVAL;
+	}
+
+	return ret;
+}
 #endif
 
 /*
@@ -1806,6 +1846,13 @@ static struct ctl_table ecm_front_end_sysctl_tbl[] = {
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
 		.proc_handler	= &ecm_front_end_ppe_fse_enable_handler,
+	},
+	{
+		.procname	= "ppe_tun_cfg_retry_limit",
+		.data		= &ecm_front_end_ppe_tun_cfg_retry_limit,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= &ecm_front_end_ppe_tun_cfg_retry_limit_handler,
 	},
 #endif
 	{

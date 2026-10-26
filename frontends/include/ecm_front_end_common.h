@@ -49,6 +49,7 @@ extern struct ecm_front_end_fse_callbacks *ecm_fe_fse_cb;
  */
 #ifdef ECM_FRONT_END_PPE_ENABLE
 extern unsigned int ecm_front_end_ppe_fse_enable;
+extern int ecm_front_end_ppe_tun_cfg_retry_limit;	/* Max retries while a tunnel is being configured in PPE */
 #endif
 
 /*

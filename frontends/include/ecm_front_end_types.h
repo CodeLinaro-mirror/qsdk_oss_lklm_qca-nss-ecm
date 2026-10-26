@@ -332,6 +332,9 @@ struct ecm_front_end_connection_instance {
 #ifdef ECM_MHT_ENABLE
 	uint32_t mht_port_query_count;				/* Counts the number of retry done to get destination mac's port id. */
 #endif
+#ifdef ECM_FRONT_END_PPE_ENABLE
+	int tun_cfg_retry_count;				/* Counts the retries done while waiting for a tunnel to be configured in PPE. */
+#endif
 #if (DEBUG_LEVEL > 0)
 	uint16_t magic;
 #endif

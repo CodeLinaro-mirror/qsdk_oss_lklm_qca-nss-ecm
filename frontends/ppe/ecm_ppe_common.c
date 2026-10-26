@@ -50,6 +50,13 @@ extern int nf_ct_tcp_no_window_check;
 #include "ecm_ppe_stats_v4.h"
 #include "ecm_ppe_stats_v6.h"
 
+#if defined(ECM_INTERFACE_TUNIPIP6_ENABLE) || defined(ECM_INTERFACE_GRE_TAP_ENABLE) || \
+	defined(ECM_INTERFACE_GRE_TUN_ENABLE) || defined(ECM_INTERFACE_L2TPV2_ENABLE) || \
+	defined(ECM_INTERFACE_L2TPV3_ENABLE) || defined(ECM_INTERFACE_MAP_T_ENABLE) || \
+	defined(ECM_INTERFACE_VXLAN_ENABLE)
+#include <ppe_tun.h>
+#endif
+
 #ifdef ECM_IPV6_ENABLE
 /*
  * ecm_ppe_ipv6_is_conn_limit_reached()
@@ -356,6 +363,75 @@ bool ecm_ppe_common_set_host_assist_qdisc_rule(struct ecm_db_iface_instance *ifa
 	dev_put(qdisc_netdev);
 	return true;
 }
+
+#if defined(ECM_INTERFACE_TUNIPIP6_ENABLE) || defined(ECM_INTERFACE_GRE_TAP_ENABLE) || \
+	defined(ECM_INTERFACE_GRE_TUN_ENABLE) || defined(ECM_INTERFACE_L2TPV2_ENABLE) || \
+	defined(ECM_INTERFACE_L2TPV3_ENABLE) || defined(ECM_INTERFACE_MAP_T_ENABLE) || \
+	defined(ECM_INTERFACE_VXLAN_ENABLE)
+/*
+ * ecm_ppe_common_tun_flow_retry()
+ *	Called when PPE rejected a rule. Returns true if the rejection is because a tunnel in the
+ *	connection's interface hierarchy is not configured in PPE yet and the retry limit is not
+ *	reached, so the caller should retry the acceleration with a later packet.
+ *	The retry limit is ecm_front_end_ppe_tun_cfg_retry_limit, common for IPv4 and IPv6.
+ */
+bool ecm_ppe_common_tun_flow_retry(struct ecm_front_end_connection_instance *feci)
+{
+	struct ecm_db_iface_instance *ifaces[ECM_DB_IFACE_HEIRARCHY_MAX];
+	ecm_db_obj_dir_t dir;
+	bool pending = false;
+	bool retry;
+
+	/*
+	 * Is any device of this connection a tunnel whose PPE configuration is pending?
+	 */
+	for (dir = ECM_DB_OBJ_DIR_FROM; dir <= ECM_DB_OBJ_DIR_TO && !pending; dir++) {
+		int32_t first;
+		int32_t i;
+
+		first = ecm_db_connection_interfaces_get_and_ref(feci->ci, ifaces, dir);
+		if (first == ECM_DB_IFACE_HEIRARCHY_MAX) {
+			continue;
+		}
+
+		for (i = first; i < ECM_DB_IFACE_HEIRARCHY_MAX; i++) {
+			struct net_device *dev;
+
+			dev = dev_get_by_index(&init_net, ecm_db_iface_interface_identifier_get(ifaces[i]));
+			if (!dev) {
+				continue;
+			}
+
+			if (ecm_interface_hierarchy_is_tunnel_dev(dev) && ppe_tun_cfg_pending(dev)) {
+				pending = true;
+			}
+			dev_put(dev);
+		}
+
+		ecm_db_connection_interfaces_deref(ifaces, first);
+	}
+
+	spin_lock_bh(&feci->lock);
+	if (!pending) {
+		/*
+		 * Normal rejection or the tunnel is configured now.
+		 */
+		feci->tun_cfg_retry_count = 0;
+		retry = false;
+	} else if (feci->tun_cfg_retry_count < ecm_front_end_ppe_tun_cfg_retry_limit) {
+		feci->tun_cfg_retry_count++;
+		retry = true;
+	} else {
+		/*
+		 * Out of retries, let the normal nack logic take over.
+		 */
+		retry = false;
+	}
+	spin_unlock_bh(&feci->lock);
+
+	return retry;
+}
+#endif
 
 #ifdef ECM_INTERFACE_TUNIPIP6_ENABLE
 /*

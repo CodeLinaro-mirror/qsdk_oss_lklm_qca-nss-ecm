@@ -249,7 +249,7 @@ static LIST_HEAD(ecm_interface_netdev_hook_reg_list);
  * ecm_interface_hierarchy_is_tunnel_dev()
  *	Check is given dev is a tunnel dev.
  */
-static inline bool ecm_interface_hierarchy_is_tunnel_dev(struct net_device *dev)
+bool ecm_interface_hierarchy_is_tunnel_dev(struct net_device *dev)
 {
 	const char *tunnel[] = {
 							"vxlan", "gretap", "gre", "ip6gre", "ipip", "sit",
