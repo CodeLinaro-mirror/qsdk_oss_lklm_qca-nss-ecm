@@ -1749,6 +1749,8 @@ process_next_iface_return:
 		pd6rc->sawf_rule.return_mark = pr->return_sawf_metadata;
 		pd6rc->sawf_rule.return_service_class = pr->return_service_class;
 		pd6rc->valid_flags |= PPE_DRV_V6_VALID_FLAG_SAWF;
+		pd6rc->sawf_rule.flow_stream_id = pr->flow_stream_id;
+		pd6rc->sawf_rule.return_stream_id = pr->return_stream_id;
 	}
 
 	/*

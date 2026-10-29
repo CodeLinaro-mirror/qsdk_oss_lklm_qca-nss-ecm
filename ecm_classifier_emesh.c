@@ -1979,6 +1979,8 @@ static void ecm_classifier_emesh_sawf_process(struct ecm_classifier_instance *ac
 	if (ecm_classifier_sawf_enabled) {
 		uint32_t msduq_forward = ECM_CLASSIFIER_EMESH_SAWF_INVALID_MSDUQ;
 		uint32_t msduq_reverse = ECM_CLASSIFIER_EMESH_SAWF_INVALID_MSDUQ;
+		uint16_t flow_stream_id = ECM_FRONT_END_STREAM_ID_INVALID;
+		uint16_t return_stream_id = ECM_FRONT_END_STREAM_ID_INVALID;
 
 		DEBUG_INFO("%px: ecm classifier sawf is enabled\n", cemi);
 
@@ -2104,9 +2106,23 @@ static void ecm_classifier_emesh_sawf_process(struct ecm_classifier_instance *ac
 				sawf_flow_info.sawf_rule_type = flow_output_params.sawf_rule_type;
 				sawf_flow_info.valid_flag |= ECM_CLASSIFIER_EMESH_SAWF_SVID_VALID;
 				sawf_flow_info.is_mc_flow = is_mc_flow;
+				sawf_flow_info.out_stream_id = ECM_FRONT_END_STREAM_ID_INVALID;
 
 				msduq_forward = ecm_emesh.update_service_id_get_msduq(&sawf_flow_info);
 				flow_wifi_arch = sawf_flow_info.out_wifi_arch_info;
+
+				/*
+				 * For Wi-Fi 8 PPE-DS, store the stream_id returned by the wlan
+				 * driver in the process response so the PPE frontend can program
+				 * it into the WIFI8 tree_id field.  A valid stream_id from the
+				 * wlan driver implies Wi-Fi 8; no separate arch check is needed.
+				 */
+				if (sawf_flow_info.out_stream_id_valid) {
+					flow_stream_id = sawf_flow_info.out_stream_id;
+				}
+
+				DEBUG_TRACE("%px: flow stream_id=%u from wlan driver\n",
+						cemi, sawf_flow_info.out_stream_id);
 
 				/*
 				 * Mark the skb with SAWF meta data for flow creation packet.
@@ -2122,9 +2138,23 @@ static void ecm_classifier_emesh_sawf_process(struct ecm_classifier_instance *ac
 				sawf_flow_info.sawf_rule_type = return_output_params.sawf_rule_type;
 				sawf_flow_info.valid_flag |= ECM_CLASSIFIER_EMESH_SAWF_SVID_VALID;
 				sawf_flow_info.is_mc_flow = is_mc_flow;
+				sawf_flow_info.out_stream_id = ECM_FRONT_END_STREAM_ID_INVALID;
 
 				msduq_reverse = ecm_emesh.update_service_id_get_msduq(&sawf_flow_info);
 				return_wifi_arch = sawf_flow_info.out_wifi_arch_info;
+
+				/*
+				 * For Wi-Fi 8 PPE-DS, store the stream_id returned by the wlan
+				 * driver in the process response so the PPE frontend can program
+				 * it into the WIFI8 tree_id field.  A valid stream_id from the
+				 * wlan driver implies Wi-Fi 8; no separate arch check is needed.
+				 */
+				if (sawf_flow_info.out_stream_id_valid) {
+					return_stream_id = sawf_flow_info.out_stream_id;
+				}
+
+				DEBUG_TRACE("%px: return stream_id=%u from wlan driver\n",
+						cemi, sawf_flow_info.out_stream_id);
 			}
 
 			/*
@@ -2159,11 +2189,15 @@ static void ecm_classifier_emesh_sawf_process(struct ecm_classifier_instance *ac
 			spin_lock_bh(&ecm_classifier_emesh_sawf_lock);
 			ecm_classifier_emesh_sawf_fill_sawf_metadata(cemi, &flow_output_params, &return_output_params,
 				msduq_forward, msduq_reverse, ci);
+			cemi->process_response.flow_stream_id = flow_stream_id;
+			cemi->process_response.return_stream_id = return_stream_id;
 			spin_unlock_bh(&ecm_classifier_emesh_sawf_lock);
 		} else {
 			spin_lock_bh(&ecm_classifier_emesh_sawf_lock);
 			ecm_classifier_emesh_sawf_fill_sawf_metadata(cemi, &return_output_params, &flow_output_params,
 				msduq_reverse, msduq_forward, ci);
+			cemi->process_response.return_stream_id = flow_stream_id;
+                        cemi->process_response.flow_stream_id = return_stream_id;
 			spin_unlock_bh(&ecm_classifier_emesh_sawf_lock);
 		}
 		DEBUG_TRACE("%px: skb->mark: %u", cemi, skb->mark);

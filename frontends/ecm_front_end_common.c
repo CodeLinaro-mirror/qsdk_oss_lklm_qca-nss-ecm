@@ -136,7 +136,6 @@ unsigned int ecm_front_end_esp_spi_passthrough_enable = 0;
 #define ECM_FRONT_END_DENIED_PORTS_HTABLE_SIZE (1 << ECM_FRONT_END_DENIED_PORTS_HASH_BITS)
 
 #define ECM_FRONT_END_QDISC_NOQUEUE "noqueue"
-
 /*
  * Denied acceleration port hash tables and port counts in the tables.
  */
