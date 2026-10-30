@@ -519,6 +519,7 @@ feci_alloc_done:
 			goto fail_8;
 		}
 		ecm_db_connection_interfaces_reset(nci, to_nat_list, to_nat_list_first, ECM_DB_OBJ_DIR_TO_NAT);
+		ecm_db_connection_from_match_ifindex_set(nci, ecm_interface_sixth_tuple_identifier_get(nci));
 
 		DEBUG_TRACE("%px: Create dest nat node\n", nci);
 		ni[ECM_DB_OBJ_DIR_TO_NAT] = ecm_ipv4_node_establish_and_ref(feci, efeici.to_nat_dev, efeici.to_nat_mac_lookup_ip_addr, efeici.from_nat_mac_lookup_ip_addr, to_nat_list, to_nat_list_first, dest_node_addr_nat, skb);

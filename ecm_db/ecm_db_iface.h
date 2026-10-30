@@ -401,3 +401,10 @@ int ecm_db_iface_hash_index_get_first(void);
 #endif
 
 void ecm_db_iface_init(struct dentry *dentry);
+
+static inline bool ecm_db_iface_sixth_tuple_support(struct ecm_db_iface_instance *ii) {
+	return ii->type == ECM_DB_IFACE_TYPE_ETHERNET ||
+	       ii->type == ECM_DB_IFACE_TYPE_BRIDGE ||
+	       ii->type == ECM_DB_IFACE_TYPE_VLAN ||
+	       ii->type == ECM_DB_IFACE_TYPE_DSA;
+}

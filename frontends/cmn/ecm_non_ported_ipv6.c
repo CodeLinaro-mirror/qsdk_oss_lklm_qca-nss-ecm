@@ -438,6 +438,7 @@ feci_alloc_done:
 			goto fail_4;
 		}
 		ecm_db_connection_interfaces_reset(nci, to_list, to_list_first, ECM_DB_OBJ_DIR_TO);
+		ecm_db_connection_from_match_ifindex_set(nci, ecm_interface_sixth_tuple_identifier_get(nci));
 
 		DEBUG_TRACE("%px: Create dest node\n", nci);
 		ni[ECM_DB_OBJ_DIR_TO] = ecm_ipv6_node_establish_and_ref(feci, efeici.to_dev, efeici.to_mac_lookup_ip_addr, efeici.from_nat_mac_lookup_ip_addr, to_list, to_list_first, dest_node_addr, skb);
