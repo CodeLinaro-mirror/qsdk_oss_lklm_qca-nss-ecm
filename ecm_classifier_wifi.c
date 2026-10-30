@@ -89,8 +89,8 @@ struct ecm_classifier_wifi_fill_metadata_params {
 	uint16_t return_ast_info;
 	uint16_t return_peer_id;
 	uint16_t flow_peer_id;
-	uint8_t flow_stream_id;
-	uint8_t return_stream_id;
+	uint16_t flow_stream_id;
+	uint16_t return_stream_id;
 };
 
 /*
@@ -260,8 +260,8 @@ static void ecm_classifier_wifi_process(struct ecm_classifier_instance *aci, ecm
 	uint64_t slow_pkts = 0;
 	uint16_t flow_ast_info = ECM_CLASSIFIER_WIFI_INVALID_AST_INFO;
 	uint16_t return_ast_info = ECM_CLASSIFIER_WIFI_INVALID_AST_INFO;
-	uint8_t flow_stream_id = ECM_CLASSIFIER_WIFI_INVALID_STREAM_ID;
-	uint8_t return_stream_id = ECM_CLASSIFIER_WIFI_INVALID_STREAM_ID;
+	uint16_t flow_stream_id = ECM_FRONT_END_STREAM_ID_INVALID;
+	uint16_t return_stream_id = ECM_FRONT_END_STREAM_ID_INVALID;
 	uint16_t flow_peer_id = ECM_CLASSIFIER_WIFI_INVALID_PEER_ID;
 	uint16_t return_peer_id = ECM_CLASSIFIER_WIFI_INVALID_PEER_ID;
 	struct ecm_classifier_wifi_fill_metadata_params metadata_params;
@@ -373,6 +373,7 @@ static void ecm_classifier_wifi_process(struct ecm_classifier_instance *aci, ecm
 		wifi_metadata_info.valid_params_flag |= ECM_CLASSIFIER_WIFI_MLO_PARAM_VALID;
 		wifi_metadata_info.wifi_mdata.dest_dev = dest_dev;
 		wifi_metadata_info.wifi_mdata.dest_mac = dmac;
+		wifi_metadata_info.wifi_mdata.out_stream_id = ECM_FRONT_END_STREAM_ID_INVALID;
 
 		wifi_flow_metadata = ecm_wifi.get_wifi_metadata(&wifi_metadata_info);
 		flow_ds_metadata = wifi_metadata_info.wifi_mdata.out_ppe_ds_node_id;
@@ -382,6 +383,10 @@ static void ecm_classifier_wifi_process(struct ecm_classifier_instance *aci, ecm
 			flow_ast_info = wifi_metadata_info.wifi_mdata.out_ast_info;
 			flow_peer_id = wifi_metadata_info.wifi_mdata.out_peer_id;
 		}
+
+		if (wifi_metadata_info.wifi_mdata.out_stream_id_valid) {
+			flow_stream_id = wifi_metadata_info.wifi_mdata.out_stream_id;
+		}
 	}
 
 	memset(&wifi_metadata_info, 0, sizeof(struct ecm_classifier_wifi_metadata));
@@ -390,6 +395,7 @@ static void ecm_classifier_wifi_process(struct ecm_classifier_instance *aci, ecm
 		wifi_metadata_info.valid_params_flag |= ECM_CLASSIFIER_WIFI_MLO_PARAM_VALID;
 		wifi_metadata_info.wifi_mdata.dest_dev = src_dev;
 		wifi_metadata_info.wifi_mdata.dest_mac = smac;
+		wifi_metadata_info.wifi_mdata.out_stream_id = ECM_FRONT_END_STREAM_ID_INVALID;
 
 		wifi_return_metadata = ecm_wifi.get_wifi_metadata(&wifi_metadata_info);
 		return_ds_metadata = wifi_metadata_info.wifi_mdata.out_ppe_ds_node_id;
@@ -398,6 +404,10 @@ static void ecm_classifier_wifi_process(struct ecm_classifier_instance *aci, ecm
 		if (wifi_metadata_info.wifi_mdata.out_ast_valid) {
 			return_ast_info = wifi_metadata_info.wifi_mdata.out_ast_info;
 			return_peer_id = wifi_metadata_info.wifi_mdata.out_peer_id;
+		}
+
+		if (wifi_metadata_info.wifi_mdata.out_stream_id_valid) {
+			return_stream_id = wifi_metadata_info.wifi_mdata.out_stream_id;
 		}
 	}
 
@@ -496,10 +506,10 @@ static void ecm_classifier_wifi_process(struct ecm_classifier_instance *aci, ecm
 		cwifii->process_response.process_actions |= ECM_CLASSIFIER_PROCESS_ACTION_QOS_TAG;
 	}
 
-	DEBUG_TRACE("%px: flow mark: %x, return mark: %x, flow DS node id %d, return DS node id %d, sender %d flow_hlos_tid_override: %d, return_hlos_tid_override: %d skb->priority:%d serial:%u\n",
+	DEBUG_TRACE("%px: flow mark: %x, return mark: %x, flow DS node id %d, return DS node id %d, sender %d flow_hlos_tid_override: %d, return_hlos_tid_override: %d, flow_stream_id: %d, return_stream_id: %d, skb->priority:%d serial:%u\n",
 			cwifii, cwifii->process_response.flow_mark, cwifii->process_response.return_mark,
 			cwifii->process_response.flow_wifi_ds_node_id, cwifii->process_response.return_wifi_ds_node_id,
-			sender, flow_hlos_tid_override, return_hlos_tid_override, skb->priority, cwifii->ci_serial);
+			sender, flow_hlos_tid_override, return_hlos_tid_override, flow_stream_id, return_stream_id, skb->priority, cwifii->ci_serial);
 
 process_wifi_classifier_out:
 

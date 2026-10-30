@@ -29,7 +29,7 @@
 
 #define ECM_FRONT_END_SYSCTL_PATH "/net/ecm"
 #define ECM_FRONT_END_FAIL_REASON_SHIFT 15
-
+#define ECM_FRONT_END_STREAM_ID_INVALID 0xFFFF
 /*
  * Flag to limit the number of DB connections at any point to the maximum number
  * that can be accelerated by NSS. This may need to be enabled for low memory

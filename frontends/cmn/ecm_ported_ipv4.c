@@ -1269,6 +1269,16 @@ done:
 			prevalent_pr.return_sawf_metadata = aci_pr.return_sawf_metadata;
 			prevalent_pr.return_service_class = aci_pr.return_service_class;
 
+			/*
+			 * Wi-Fi 8 PPE-DS: propagate stream_id so the PPE frontend
+			 * can program it into the WIFI8 tree_id field.
+			 */
+			prevalent_pr.flow_stream_id = aci_pr.flow_stream_id;
+			prevalent_pr.return_stream_id = aci_pr.return_stream_id;
+			DEBUG_TRACE("%px: aci: %px, type: %d, Wi-Fi 8 stream_id: flow=%u return=%u\n",
+					ci, aci, aci->type_get(aci),
+					aci_pr.flow_stream_id, aci_pr.return_stream_id);
+
 			if (aci_pr.process_actions & ECM_CLASSIFIER_PROCESS_ACTION_EMESH_IPV4_FRAG_THRESH_VALID) {
 				/*
 				 * IPv4 fragmentation threshold is valid in any of the direction
