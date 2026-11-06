@@ -1135,6 +1135,14 @@ unsigned int ecm_ipv6_ip_process(struct net_device *out_dev, struct net_device *
 	}
 
 	/*
+	 * Reject loopback packets (SIP == DIP)
+	 */
+	if (unlikely(ECM_IP_ADDR_MATCH(ip_hdr.src_addr, ip_hdr.dest_addr))) {
+		DEBUG_TRACE("skb %px loopback packet (SIP == DIP), ignoring\n", skb);
+		return NF_ACCEPT;
+	}
+
+	/*
 	 * Extract information, if we have conntrack then use that info as far as we can.
 	 */
 	ct = nf_ct_get(skb, &ctinfo);
@@ -1871,6 +1879,15 @@ static unsigned int ecm_ipv6_post_routing_hook(void *priv,
 	 */
 	if (ecm_interface_is_l2tp_packet_by_version(skb, out, 3)) {
 		ecm_stats_v6_inc(ECM_STATS_V6_EXCEPTION_CMN, ECM_STATS_V6_EXCEPTION_L2TPV3_UNSUPPORTED_INTERFACE);
+		return NF_ACCEPT;
+	}
+
+	/*
+	 * Skip the MAP-T BR->CE IPv6 outer flow before translation.
+	 * MAP-T acceleration requires connection creation from CE->BR.
+	 */
+	if (ecm_interface_is_mapt_out_dev(out)) {
+		DEBUG_TRACE("skb %px is MAP-T BR->CE outer flow, ignoring\n", skb);
 		return NF_ACCEPT;
 	}
 

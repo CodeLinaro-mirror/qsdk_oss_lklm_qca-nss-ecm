@@ -63,6 +63,19 @@ void ecm_interface_send_neighbour_solicitation(struct net_device *dev, ip_addr_t
 #endif
 void ecm_interface_send_arp_request(struct net_device *dest_dev, ip_addr_t dest_addr, bool on_link, ip_addr_t gw_addr);
 struct neighbour *ecm_interface_ipv4_neigh_get(ip_addr_t addr);
+/*
+ * ecm_interface_is_mapt_out_dev()
+ *	Check whether the outgoing device is a MAP-T interface.
+ */
+static inline bool ecm_interface_is_mapt_out_dev(const struct net_device *out_dev)
+{
+#ifdef ECM_INTERFACE_MAP_T_ENABLE
+	return out_dev && (out_dev->priv_flags_ext & IFF_EXT_MAPT);
+#else
+	return false;
+#endif
+}
+
 bool ecm_interface_is_pptp(struct sk_buff *skb, const struct net_device *out);
 bool ecm_interface_is_l2tp_packet_by_version(struct sk_buff *skb, const struct net_device *out, int ver);
 bool ecm_interface_is_l2tp_pptp(struct sk_buff *skb, const struct net_device *out);
