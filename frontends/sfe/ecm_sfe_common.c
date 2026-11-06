@@ -222,8 +222,16 @@ fail:
  * Step 2.) Fast transmit setting is enabled on the destination interface only when no qdisc
  * 	is found in the hierarchy.
  */
-void ecm_sfe_common_fast_xmit_set(uint32_t *rule_flags, uint32_t *valid_flags, struct sfe_qdisc_rule *qdisc_rule, struct ecm_db_iface_instance *from_ifaces[ECM_DB_IFACE_HEIRARCHY_MAX], struct ecm_db_iface_instance *to_ifaces[ECM_DB_IFACE_HEIRARCHY_MAX], int32_t from_interfaces_first, int32_t to_interfaces_first)
+void ecm_sfe_common_fast_xmit_set(struct ecm_sfe_fast_xmit_params *params)
 {
+	uint32_t *rule_flags = params->rule_flags;
+	uint32_t *valid_flags = params->valid_flags;
+	struct sfe_qdisc_rule *qdisc_rule = params->qdisc_rule;
+	struct ecm_db_iface_instance **from_ifaces = params->from_ifaces;
+	struct ecm_db_iface_instance **to_ifaces = params->to_ifaces;
+	int32_t from_interfaces_first = params->from_interfaces_first;
+	int32_t to_interfaces_first = params->to_interfaces_first;
+	bool is_mcast = params->is_mcast;
 	struct ecm_db_iface_instance *from_ii;
 	struct ecm_db_iface_instance *to_ii;
 	bool qdisc_found = false;
@@ -331,7 +339,15 @@ void ecm_sfe_common_fast_xmit_set(uint32_t *rule_flags, uint32_t *valid_flags, s
 	 */
 	if ((!qdisc_found || (qdisc_rule->valid_flags & SFE_QDISC_RULE_RETURN_PPE_QDISC_FAST_XMIT))
 		&& ecm_sfe_common_fast_xmit_check(to_ii, from_ii)) {
-		*rule_flags |= SFE_RULE_CREATE_FLAG_FLOW_TRANSMIT_FAST;
+		/*
+		 * For multicast, if PPE Qdisc is present on the destination interface,
+		 * clear the fast xmit flag, ensuring dev_queue_xmit() is used
+		 * so the PPE Qdisc enqueue() correctly derives int_pri from
+		 * skb->priority for each client's specific qdisc hierarchy.
+		 */
+		if (!(is_mcast && (qdisc_rule->valid_flags & SFE_QDISC_RULE_RETURN_PPE_QDISC_FAST_XMIT))) {
+			*rule_flags |= SFE_RULE_CREATE_FLAG_FLOW_TRANSMIT_FAST;
+		}
 	}
 
 	/*

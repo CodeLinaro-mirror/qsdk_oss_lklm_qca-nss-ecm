@@ -1009,6 +1009,7 @@ static void ecm_sfe_ported_ipv4_connection_accelerate(struct ecm_front_end_conne
 	sfe_tx_status_t sfe_tx_status;
 	int32_t list_index;
 	int32_t interface_type_counts[ECM_DB_IFACE_TYPE_COUNT];
+	struct ecm_sfe_fast_xmit_params fast_xmit_params = {0};
 #ifdef ECM_INTERFACE_IPSEC_ENABLE
 	enum ecm_xfrm_flow_type flow_type __maybe_unused;
 	bool inner_accel __maybe_unused = false;
@@ -2387,7 +2388,16 @@ static void ecm_sfe_ported_ipv4_connection_accelerate(struct ecm_front_end_conne
 	 * Configure qdisc rule and fast xmit settings in the rule
 	 */
 	if (sfe_is_l2_feature_enabled()) {
-		ecm_sfe_common_fast_xmit_set(&nircm->rule_flags, &nircm->valid_flags, &nircm->qdisc_rule, from_ifaces, to_ifaces, from_ifaces_first, to_ifaces_first);
+		fast_xmit_params.rule_flags = &nircm->rule_flags;
+		fast_xmit_params.valid_flags = &nircm->valid_flags;
+		fast_xmit_params.qdisc_rule = &nircm->qdisc_rule;
+		fast_xmit_params.from_ifaces = from_ifaces;
+		fast_xmit_params.to_ifaces = to_ifaces;
+		fast_xmit_params.from_interfaces_first = from_ifaces_first;
+		fast_xmit_params.to_interfaces_first = to_ifaces_first;
+		fast_xmit_params.is_mcast = false;
+
+		ecm_sfe_common_fast_xmit_set(&fast_xmit_params);
 	}
 
 	if  (ci->unidir_accel_en) {

@@ -424,6 +424,7 @@ static int ecm_sfe_multicast_ipv6_connection_update_accelerate(struct ecm_front_
 	int32_t list_index;
 	int32_t to_mtu = 0;
 	int32_t interface_type_counts[ECM_DB_IFACE_TYPE_COUNT];
+	struct ecm_sfe_fast_xmit_params fast_xmit_params = {0};
 	bool rule_invalid;
 	uint8_t dest_mac[ETH_ALEN];
 	uint32_t l2_accel_bits = (ECM_SFE_COMMON_FLOW_L2_ACCEL_ALLOWED | ECM_SFE_COMMON_RETURN_L2_ACCEL_ALLOWED);
@@ -836,10 +837,16 @@ static int ecm_sfe_multicast_ipv6_connection_update_accelerate(struct ecm_front_
 				create->if_rule[valid_vif_idx].rule_flags |= SFE_MC_RULE_CREATE_IF_FLAG_ROUTED_FLOW;
 			}
 
-			ecm_sfe_common_fast_xmit_set(&(create->if_rule[valid_vif_idx].rule_flags),
-					&(create->if_rule[valid_vif_idx].valid_flags),
-					&(create->if_rule[valid_vif_idx].qdisc_rule),
-					from_ifaces, (struct ecm_db_iface_instance **)ii_temp, from_ifaces_first, *to_ii_first);
+			fast_xmit_params.rule_flags = &(create->if_rule[valid_vif_idx].rule_flags);
+			fast_xmit_params.valid_flags = &(create->if_rule[valid_vif_idx].valid_flags);
+			fast_xmit_params.qdisc_rule = &(create->if_rule[valid_vif_idx].qdisc_rule);
+			fast_xmit_params.from_ifaces = from_ifaces;
+			fast_xmit_params.to_ifaces = (struct ecm_db_iface_instance **)ii_temp;
+			fast_xmit_params.from_interfaces_first = from_ifaces_first;
+			fast_xmit_params.to_interfaces_first = *to_ii_first;
+			fast_xmit_params.is_mcast = true;
+
+			ecm_sfe_common_fast_xmit_set(&fast_xmit_params);
 
 			valid_vif_idx++;
 		}
@@ -1037,6 +1044,7 @@ static void ecm_sfe_multicast_ipv6_connection_accelerate(struct ecm_front_end_co
 	int32_t list_index;
 	int32_t valid_vif_idx = 0;
 	int32_t interface_type_counts[ECM_DB_IFACE_TYPE_COUNT];
+	struct ecm_sfe_fast_xmit_params fast_xmit_params;
 	uint8_t dest_mac[ETH_ALEN];
 	bool rule_invalid;
 	ecm_front_end_acceleration_mode_t result_mode;
@@ -1723,10 +1731,16 @@ static void ecm_sfe_multicast_ipv6_connection_accelerate(struct ecm_front_end_co
 				create->if_rule[valid_vif_idx].rule_flags |= SFE_MC_RULE_CREATE_IF_FLAG_ROUTED_FLOW;
 			}
 
-			ecm_sfe_common_fast_xmit_set(&(create->if_rule[valid_vif_idx].rule_flags),
-					&(create->if_rule[valid_vif_idx].valid_flags),
-					&(create->if_rule[valid_vif_idx].qdisc_rule),
-					from_ifaces, (struct ecm_db_iface_instance **)ii_temp, from_ifaces_first, *to_ii_first);
+			fast_xmit_params.rule_flags = &(create->if_rule[valid_vif_idx].rule_flags);
+			fast_xmit_params.valid_flags = &(create->if_rule[valid_vif_idx].valid_flags);
+			fast_xmit_params.qdisc_rule = &(create->if_rule[valid_vif_idx].qdisc_rule);
+			fast_xmit_params.from_ifaces = from_ifaces;
+			fast_xmit_params.to_ifaces = (struct ecm_db_iface_instance **)ii_temp;
+			fast_xmit_params.from_interfaces_first = from_ifaces_first;
+			fast_xmit_params.to_interfaces_first = *to_ii_first;
+			fast_xmit_params.is_mcast = true;
+
+			ecm_sfe_common_fast_xmit_set(&fast_xmit_params);
 
 #ifdef ECM_CLASSIFIER_OVS_ENABLE
 			if (pr->process_actions & ECM_CLASSIFIER_PROCESS_ACTION_OVS_VLAN_TAG) {
