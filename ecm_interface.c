@@ -6894,6 +6894,14 @@ int32_t ecm_interface_multicast_from_heirarchy_construct(struct ecm_front_end_co
 	uint32_t serial = ecm_db_connection_serial_get(feci->ci);
 	uint32_t skb_mark = 0;
 
+	/*
+	 * skb is NULL when called from the connection regeneration path.
+	 * Regeneration always omits the triggering skb (the regen function
+	 * signature does not accept one).
+	 * Use mark 0, which performs route lookup with no
+	 * mark filtering.
+	 */
+
 	if (skb) {
 		skb_mark = skb->mark;
 	}
@@ -6927,7 +6935,7 @@ int32_t ecm_interface_multicast_from_heirarchy_construct(struct ecm_front_end_co
 	 */
 	from_local_addr = false;
 	if (is_routed) {
-		dest_dev = ecm_interface_dev_find_by_addr(dest_addr, &from_local_addr, skb->mark);
+		dest_dev = ecm_interface_dev_find_by_addr(dest_addr, &from_local_addr, skb_mark);
 		if (!dest_dev && given_dest_dev) {
 			/*
 			 * Fall back to any given
@@ -6942,7 +6950,7 @@ int32_t ecm_interface_multicast_from_heirarchy_construct(struct ecm_front_end_co
 		/*
 		 * Fall back to routed look up
 		 */
-		dest_dev = ecm_interface_dev_find_by_addr(dest_addr, &from_local_addr, skb->mark);
+		dest_dev = ecm_interface_dev_find_by_addr(dest_addr, &from_local_addr, skb_mark);
 	}
 
 	/*
@@ -7013,7 +7021,7 @@ int32_t ecm_interface_multicast_from_heirarchy_construct(struct ecm_front_end_co
 	 */
 	from_local_addr = false;
 	if (is_routed) {
-		src_dev = ecm_interface_dev_find_by_addr(src_addr, &from_local_addr, skb->mark);
+		src_dev = ecm_interface_dev_find_by_addr(src_addr, &from_local_addr, skb_mark);
 		if (!src_dev && given_src_dev) {
 			/*
 			 * Fall back to any given
@@ -7028,7 +7036,7 @@ int32_t ecm_interface_multicast_from_heirarchy_construct(struct ecm_front_end_co
 		/*
 		 * Fall back to routed look up
 		 */
-		src_dev = ecm_interface_dev_find_by_addr(src_addr, &from_local_addr, skb->mark);
+		src_dev = ecm_interface_dev_find_by_addr(src_addr, &from_local_addr, skb_mark);
 	}
 
 	/*
