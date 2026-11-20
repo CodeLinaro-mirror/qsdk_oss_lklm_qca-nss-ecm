@@ -790,7 +790,7 @@ static int ecm_classifier_accel_delay_pkts_handler(ECM_CTL_TABLE_CONST struct ct
 
 	if (ecm_classifier_accel_delay_pkts < 0) {
 		ecm_classifier_accel_delay_pkts = current_val;
-		DEBUG_ERROR("Invalid input, Valid inout should be positive\n");
+		DEBUG_ERROR("Invalid input, Valid input should be positive\n");
 		return -EINVAL;
 	}
 
