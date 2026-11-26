@@ -1883,15 +1883,6 @@ static unsigned int ecm_ipv6_post_routing_hook(void *priv,
 	}
 
 	/*
-	 * Skip the MAP-T BR->CE IPv6 outer flow before translation.
-	 * MAP-T acceleration requires connection creation from CE->BR.
-	 */
-	if (ecm_interface_is_mapt_out_dev(out)) {
-		DEBUG_TRACE("skb %px is MAP-T BR->CE outer flow, ignoring\n", skb);
-		return NF_ACCEPT;
-	}
-
-	/*
 	 * Identify interface from where this packet came
 	 */
 	in = dev_get_by_index(&init_net, skb->skb_iif);
