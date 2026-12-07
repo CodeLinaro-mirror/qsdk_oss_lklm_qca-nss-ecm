@@ -137,6 +137,8 @@ unsigned int ecm_ported_ipv6_process(struct net_device *out_dev, struct net_devi
 	int protocol = (int)orig_tuple->dst.protonum;
 	__be16 *layer4hdr = NULL;
 	uint32_t flags = can_accel ? ECM_FRONT_END_ENGINE_FLAG_CAN_ACCEL : 0;
+	struct net_device *orig_to_dev;
+	bool orig_to_is_mapt = false;
 #ifdef ECM_INTERFACE_VXLAN_ENABLE
 	struct vxlan_dev *vxlan_tun = NULL;
 #endif
@@ -1407,6 +1409,30 @@ done:
 		DEBUG_WARN("%px: Unconfirmed UDP connection\n", ct);
 		ecm_db_connection_deref(ci);
 		ecm_stats_v6_inc(ECM_STATS_V6_EXCEPTION_PORTED, ECM_STATS_V6_EXCEPTION_PORTED_UDP_CONN_NOT_CONFIRM);
+		return NF_ACCEPT;
+	}
+
+	/*
+	 * Packets entering the MAP-T device (BR->CE) still pass through the classifiers
+	 * above, but they never trigger a rule push; only CE->BR packets do.
+	 * If the connection was created by such a packet, the flow started
+	 * from the WAN side, so destroy the connection.
+	 */
+	if (ecm_interface_is_mapt_out_dev(out_dev)) {
+		orig_to_dev = ecm_db_connection_first_iface_dev_get_and_ref(ci, ECM_DB_OBJ_DIR_TO);
+		if (orig_to_dev) {
+			orig_to_is_mapt = ecm_interface_is_mapt_out_dev(orig_to_dev);
+			dev_put(orig_to_dev);
+		}
+
+		if (orig_to_is_mapt) {
+			DEBUG_TRACE("%px: connection was created in BR->CE direction, destroying connection\n", ci);
+			ecm_db_connection_make_defunct(ci);
+		} else {
+			DEBUG_TRACE("%px: MAP-T BR->CE return flow of CE->BR connection, ignoring\n", ci);
+		}
+
+		ecm_db_connection_deref(ci);
 		return NF_ACCEPT;
 	}
 
