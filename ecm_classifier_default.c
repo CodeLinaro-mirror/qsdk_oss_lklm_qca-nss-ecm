@@ -781,9 +781,16 @@ static int ecm_classifier_accel_delay_pkts_handler(ECM_CTL_TABLE_CONST struct ct
 	 */
 	current_val = ecm_classifier_accel_delay_pkts;
 	ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
-	if (ret || (!write)) {
+	if (ret) {
+		DEBUG_ERROR("Invalid accel_delay_pkts input. Expected a positive decimal integer in range [0, %d]."
+		"If multiple values are provided only the first value will be considered.\n",
+		INT_MAX);
+		return ret;
+	}
+
+	if (!write) {
 		/*
-		 * Return if failure or read operation
+		 * Return if read operation
 		 */
 		return ret;
 	}
